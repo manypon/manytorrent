@@ -1,0 +1,22 @@
+{
+  "name": "manytorrent",
+  "productName": "manytorrent",
+  "version": "1.0.0",
+  "description": "Лёгкий торрент-клиент на Electron и WebTorrent",
+  "main": "src/main/index.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/engine.test.mjs",
+    "test:ui": "node test/ui.test.mjs"
+  },
+  "dependencies": {
+    "parse-torrent": "^11.0.24",
+    "webtorrent": "^3.0.21"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  },
+  "type": "module"
+}

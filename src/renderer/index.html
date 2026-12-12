@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'">
+<title>manytorrent</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- иконки -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="var(--accent)" stop-opacity=".75"/>
+      <stop offset="1" stop-color="var(--accent)"/>
+    </linearGradient>
+    <symbol id="i-logo" viewBox="0 0 52 34"><path d="M2 32V6C2 3 4.4 1 7 2.2L19 8l6 9 6-9 12-5.8C46.6 1 49 3 49 6v26H38V15l-8 12h-8l-8-12v17z" fill="url(#lg)"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><g fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2" opacity=".55"/><rect x="3" y="13" width="8" height="8" rx="2" opacity=".55"/><rect x="13" y="13" width="8" height="8" rx="2"/></g></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2-1.6a.5.5 0 0 0 .1-.6l-1.9-3.3a.5.5 0 0 0-.6-.2l-2.4 1a7.3 7.3 0 0 0-1.7-1l-.4-2.5a.5.5 0 0 0-.5-.4h-3.8a.5.5 0 0 0-.5.4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1a.5.5 0 0 0-.6.2L2.5 8.8a.5.5 0 0 0 .1.6l2 1.6a7.7 7.7 0 0 0 0 2l-2 1.6a.5.5 0 0 0-.1.6l1.9 3.3c.1.2.4.3.6.2l2.4-1c.5.4 1.1.7 1.7 1l.4 2.5c0 .2.3.4.5.4h3.8c.2 0 .5-.2.5-.4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1c.2.1.5 0 .6-.2l1.9-3.3a.5.5 0 0 0-.1-.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c1 0 1.7-.8 1.7-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.3-10-8.3zM6.5 12a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <!-- САЙДБАР -->
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="logo"><use href="#i-logo"/></svg>
+      <b>manytorrent</b>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="torrents" data-filter="all"><svg class="ic"><use href="#i-grid"/></svg>Все торренты<span class="count" id="c-all">0</span></button>
+      <button class="nav-item" data-view="torrents" data-filter="downloading"><svg class="ic"><use href="#i-download"/></svg>Загружаются<span class="count" id="c-downloading">0</span></button>
+      <button class="nav-item" data-view="torrents" data-filter="seeding"><svg class="ic"><use href="#i-upload"/></svg>Раздаются<span class="count" id="c-seeding">0</span></button>
+      <button class="nav-item" data-view="torrents" data-filter="completed"><svg class="ic"><use href="#i-check"/></svg>Завершённые<span class="count" id="c-completed">0</span></button>
+    </nav>
+    <div class="sep"></div>
+    <nav class="nav">
+      <button class="nav-item" data-view="settings"><svg class="ic"><use href="#i-settings"/></svg>Настройки</button>
+      <button class="nav-item" data-view="about"><svg class="ic"><use href="#i-info"/></svg>О программе</button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="badge"><svg class="ic"><use href="#i-spark"/></svg></div>
+      <div><div>manytorrent</div><small id="ver">v1.0.0</small></div>
+    </div>
+  </aside>
+
+  <!-- ОСНОВНАЯ ОБЛАСТЬ -->
+  <main class="main">
+    <div class="drag"></div>
+    <div class="win">
+      <button id="w-min" title="Свернуть"><svg class="ic"><use href="#i-min"/></svg></button>
+      <button id="w-max" title="Развернуть"><svg class="ic"><use href="#i-max"/></svg></button>
+      <button id="w-close" class="close" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+
+    <!-- ТОРРЕНТЫ -->
+    <section class="view active" id="view-torrents">
+      <div class="toolbar">
+        <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="q" placeholder="Поиск по торрентам…" autocomplete="off"></label>
+        <div class="spacer"></div>
+        <div class="tools">
+          <button class="rbtn primary" id="b-add" title="Добавить торрент"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <button class="rbtn" id="b-resume" title="Возобновить"><svg class="ic"><use href="#i-play"/></svg></button>
+          <button class="rbtn" id="b-pause" title="Приостановить"><svg class="ic"><use href="#i-pause"/></svg></button>
+          <button class="rbtn" id="b-del" title="Удалить"><svg class="ic"><use href="#i-trash"/></svg></button>
+          <button class="rbtn" id="b-more" title="Ещё"><svg class="ic"><use href="#i-more"/></svg></button>
+          <div class="menu" id="menu">
+            <button data-m="resume-all">Возобновить все</button>
+            <button data-m="pause-all">Приостановить все</button>
+            <button data-m="clear-done">Убрать завершённые из списка</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table">
+        <div class="thead">
+          <button data-sort="name" data-col="name">Название</button>
+          <button data-sort="size" data-col="size">Размер</button>
+          <button data-sort="progress" data-col="prog">Прогресс</button>
+          <button data-sort="speed" data-col="speed" class="sorted">Скорость <svg class="ic sm" id="sort-ic"><use href="#i-arrow-down"/></svg></button>
+          <span data-col="eta">ETA</span>
+          <span data-col="act"></span>
+        </div>
+        <div class="tbody" id="tbody"></div>
+      </div>
+
+      <div class="details" id="details">
+        <div class="big"><svg class="ic"><use href="#i-file"/></svg></div>
+        <div class="d-right">
+          <div class="d-head"><h3 id="d-name">—</h3><span class="chip" id="d-chip">—</span><span class="pctbig" id="d-pct">0%</span><button class="rbtn sm" id="d-open" title="Показать в папке"><svg class="ic"><use href="#i-folder"/></svg></button></div>
+          <div class="bar lg"><i id="d-bar" style="width:0%"></i></div>
+          <div class="d-body">
+            <div class="stats">
+              <div class="stat"><svg class="ic"><use href="#i-arrow-down"/></svg><span id="d-down">0 Б/с</span></div>
+              <div class="stat"><svg class="ic"><use href="#i-db"/></svg><span id="d-vol">—</span></div>
+              <div class="stat"><svg class="ic"><use href="#i-arrow-up"/></svg><span id="d-up">0 Б/с</span></div>
+              <div class="stat"><svg class="ic"><use href="#i-users"/></svg><span id="d-peers">0 / 0</span></div>
+              <div class="stat"><svg class="ic"><use href="#i-clock"/></svg><span id="d-eta">—</span></div>
+            </div>
+            <div class="chartwrap">
+              <div class="legend"><span><i style="background:var(--accent)"></i>Загрузка</span><span><i style="background:var(--faint)"></i>Раздача</span></div>
+              <canvas id="chart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- НАСТРОЙКИ -->
+    <section class="view" id="view-settings">
+      <div class="s-head">
+        <span class="gear"><svg class="ic"><use href="#i-settings"/></svg></span>
+        <div><h1>Настройки</h1><p>Настройте клиент под себя</p></div>
+        <label class="search s-search"><svg class="ic"><use href="#i-search"/></svg><input id="s-q" placeholder="Поиск по настройкам…" autocomplete="off"></label>
+      </div>
+      <div class="s-body">
+        <nav class="subnav" id="subnav">
+          <button class="active" data-sec="sec-downloads"><svg class="ic"><use href="#i-download"/></svg>Загрузки</button>
+          <button data-sec="sec-network"><svg class="ic"><use href="#i-globe"/></svg>Сеть</button>
+          <button data-sec="sec-interface"><svg class="ic"><use href="#i-monitor"/></svg>Интерфейс</button>
+          <button data-sec="sec-notify"><svg class="ic"><use href="#i-bell"/></svg>Уведомления</button>
+          <button data-sec="sec-privacy"><svg class="ic"><use href="#i-shield"/></svg>Конфиденциальность</button>
+          <button data-sec="sec-advanced"><svg class="ic"><use href="#i-sliders"/></svg>Дополнительно</button>
+        </nav>
+
+        <div class="cards" id="cards">
+<section class="sec" id="sec-downloads">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-download"/></svg>Параметры загрузок</h2>
+    <div class="set"><span class="lab">Папка для загрузок</span>
+      <div class="field path"><input data-k="path" value="C:\Users\User\Downloads"><button data-act="pick" title="Выбрать папку"><svg class="ic"><use href="#i-folder"/></svg></button></div></div>
+    <div class="set"><span class="lab">Ограничение скорости загрузки</span>
+      <div class="ctl"><button class="toggle" data-k="limDlOn" data-dep="lim-dl"></button>
+        <div class="field stepper lim" id="lim-dl"><input type="number" data-k="limDl" min="1" step="64" value="2048"><span class="unit">КБ/с</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div></div>
+    <div class="set"><span class="lab">Ограничение скорости отдачи</span>
+      <div class="ctl"><button class="toggle" data-k="limUlOn" data-dep="lim-ul"></button>
+        <div class="field stepper lim" id="lim-ul"><input type="number" data-k="limUl" min="1" step="64" value="512"><span class="unit">КБ/с</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div></div>
+    <div class="set"><span class="lab">Максимум одновременных загрузок</span>
+      <div class="field stepper"><input type="number" data-k="maxDl" min="1" max="20" value="5"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Максимум одновременных раздач</span>
+      <div class="field stepper"><input type="number" data-k="maxSeed" min="1" max="20" value="5"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-folder"/></svg>Расположение файлов</h2>
+    <div class="set"><span class="lab">Папка для незавершённых загрузок</span>
+      <div class="ctl"><button class="toggle" data-k="incOn" data-dep="f-inc"></button>
+        <div class="field path" id="f-inc"><input data-k="incPath" value="C:\Users\User\Downloads\Incomplete"><button data-act="pick" title="Выбрать папку"><svg class="ic"><use href="#i-folder"/></svg></button></div></div></div>
+    <div class="set"><span class="lab">Перемещать завершённые в папку</span>
+      <div class="ctl"><button class="toggle" data-k="moveOn" data-dep="f-move"></button>
+        <div class="field path" id="f-move"><input data-k="movePath" value="C:\Users\User\Downloads\Completed"><button data-act="pick" title="Выбрать папку"><svg class="ic"><use href="#i-folder"/></svg></button></div></div></div>
+    <div class="set"><span class="lab">Копировать .torrent-файлы в папку</span>
+      <div class="ctl"><button class="toggle" data-k="copyOn" data-dep="f-copy"></button>
+        <div class="field path" id="f-copy"><input data-k="copyPath" value="C:\Users\User\Downloads\Torrents"><button data-act="pick" title="Выбрать папку"><svg class="ic"><use href="#i-folder"/></svg></button></div></div></div>
+    <div class="set"><span class="lab">Создавать подпапку для каждого торрента</span><button class="toggle on" data-k="subfolder"></button></div>
+    <div class="set"><span class="lab">Добавлять расширение .part к неполным файлам</span><button class="toggle" data-k="partExt"></button></div>
+    <div class="set"><span class="lab">Резервировать место на диске заранее<small>Сразу выделяет место под весь торрент</small></span><button class="toggle" data-k="prealloc"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-plus"/></svg>При добавлении торрента</h2>
+    <div class="set"><span class="lab">Показывать окно выбора файлов</span><button class="toggle on" data-k="addDialog"></button></div>
+    <div class="set"><span class="lab">Начинать загрузку сразу</span><button class="toggle on" data-k="autoStart"></button></div>
+    <div class="set"><span class="lab">Удалять .torrent-файл после добавления</span><button class="toggle" data-k="delTorrent"></button></div>
+    <div class="set"><span class="lab">Проверять уже скачанные файлы<small>Сверка хешей при добавлении</small></span><button class="toggle on" data-k="recheck"></button></div>
+    <div class="set"><span class="lab">Порядок загрузки кусков</span>
+      <select class="sel" data-k="strategy"><option value="rarest" selected>Редкие сначала</option><option value="sequential">Последовательно</option></select></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-clock"/></svg>Очередь</h2>
+    <div class="set"><span class="lab">Включить очередь торрентов</span><button class="toggle on" data-k="queueOn"></button></div>
+    <div class="set"><span class="lab">Не учитывать неактивные торренты<small>Медленные торренты не занимают слот очереди</small></span><button class="toggle on" data-k="skipIdle"></button></div>
+    <div class="set"><span class="lab">Порог неактивности</span>
+      <div class="field stepper lim"><input type="number" data-k="idleKbps" min="0" max="1024" value="2"><span class="unit">КБ/с</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-upload"/></svg>Раздача</h2>
+    <div class="set"><span class="lab">Продолжать раздачу после завершения</span><button class="toggle on" data-k="keepSeed"></button></div>
+    <div class="set"><span class="lab">Останавливать при достижении рейтинга</span>
+      <div class="ctl"><button class="toggle" data-k="ratioOn" data-dep="st-ratio"></button>
+        <div class="field stepper" id="st-ratio"><input type="number" data-k="ratio" min="0.1" max="100" step="0.1" value="2"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div></div>
+    <div class="set"><span class="lab">Останавливать после времени раздачи</span>
+      <div class="ctl"><button class="toggle" data-k="seedTimeOn" data-dep="st-time"></button>
+        <div class="field stepper lim" id="st-time"><input type="number" data-k="seedTime" min="1" step="10" value="120"><span class="unit">мин</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div></div>
+    <div class="set"><span class="lab">Действие при достижении лимита</span>
+      <select class="sel" data-k="limitAction"><option value="stop" selected>Остановить раздачу</option><option value="remove">Убрать из списка</option></select></div>
+    <div class="set"><span class="lab">После завершения всех загрузок</span>
+      <select class="sel" data-k="afterAll"><option value="none" selected>Ничего не делать</option><option value="quit">Закрыть приложение</option><option value="sleep">Перевести компьютер в сон</option><option value="shutdown">Выключить компьютер</option></select></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-clock"/></svg>Расписание скорости</h2>
+    <div class="set"><span class="lab">Включить планировщик<small>Другие лимиты в выбранное время</small></span>
+      <button class="toggle" data-k="schedOn" data-dep="sch-1,sch-2,sch-3,sch-4"></button></div>
+    <div class="set" id="sch-1"><span class="lab">Время действия</span>
+      <div class="ctl"><div class="field tm"><input type="time" data-k="schFrom" value="23:00"></div><span class="dash">—</span><div class="field tm"><input type="time" data-k="schTo" value="07:00"></div></div></div>
+    <div class="set" id="sch-2"><span class="lab">Дни недели</span>
+      <select class="sel" data-k="schDays"><option value="all" selected>Каждый день</option><option value="work">По будням</option><option value="weekend">По выходным</option></select></div>
+    <div class="set" id="sch-3"><span class="lab">Лимит загрузки в это время</span>
+      <div class="field stepper lim"><input type="number" data-k="schDl" min="0" step="64" value="512"><span class="unit">КБ/с</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set" id="sch-4"><span class="lab">Лимит отдачи в это время</span>
+      <div class="field stepper lim"><input type="number" data-k="schUl" min="0" step="64" value="128"><span class="unit">КБ/с</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-network">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-globe"/></svg>Настройки сети</h2>
+    <div class="set"><span class="lab">Порт для входящих подключений</span>
+      <div class="ctl"><div class="field port"><input id="s-port" data-k="port" value="6881"></div><button class="iconbtn" data-act="rand-port" title="Случайный порт"><svg class="ic"><use href="#i-refresh"/></svg></button></div></div>
+    <div class="set"><span class="lab">Случайный порт при каждом запуске</span><button class="toggle" data-k="randPort"></button></div>
+    <div class="set"><span class="lab">Использовать UPnP / NAT-PMP</span><button class="toggle on" data-k="upnp"></button></div>
+    <div class="set"><span class="lab">Привязать к сетевому интерфейсу</span>
+      <select class="sel" data-k="iface"><option value="any" selected>Любой</option><option value="eth">Ethernet</option><option value="wifi">Wi‑Fi</option></select></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-globe"/></svg>Протоколы</h2>
+    <div class="set"><span class="lab">TCP<small>Основной транспорт для пиров</small></span><button class="toggle on" data-k="tcp"></button></div>
+    <div class="set"><span class="lab">uTP<small>Мягче нагружает роутер и сеть</small></span><button class="toggle on" data-k="utp"></button></div>
+    <div class="set"><span class="lab">WebRTC<small>Пиры из браузеров (WebTorrent)</small></span><button class="toggle on" data-k="webrtc"></button></div>
+    <div class="set"><span class="lab">Принимать подключения по IPv6</span><button class="toggle on" data-k="ipv6"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-users"/></svg>Соединения</h2>
+    <div class="set"><span class="lab">Максимум соединений на торрент</span>
+      <div class="field stepper"><input type="number" data-k="connPer" min="5" max="500" step="5" value="55"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Максимум соединений всего</span>
+      <div class="field stepper"><input type="number" data-k="connAll" min="10" max="5000" step="50" value="500"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Слоты отдачи на торрент</span>
+      <div class="field stepper"><input type="number" data-k="slots" min="1" max="50" value="4"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Таймаут подключения к пиру</span>
+      <div class="field stepper lim"><input type="number" data-k="timeout" min="3" max="120" value="15"><span class="unit">сек</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-shield"/></svg>Прокси-сервер</h2>
+    <div class="set"><span class="lab">Тип прокси<small>Для трекеров и веб-источников, трафик пиров не проксируется</small></span>
+      <select class="sel" data-k="proxy"><option value="off" selected>Отключён</option><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></div>
+    <div class="set"><span class="lab">Адрес</span><div class="field w"><input data-k="pxHost" placeholder="127.0.0.1"></div></div>
+    <div class="set"><span class="lab">Порт</span>
+      <div class="field stepper"><input type="number" data-k="pxPort" min="1" max="65535" value="1080"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Требуется авторизация</span><button class="toggle" data-k="pxAuth" data-dep="px-user,px-pass"></button></div>
+    <div class="set" id="px-user"><span class="lab">Логин</span><div class="field w"><input data-k="pxUser" autocomplete="off"></div></div>
+    <div class="set" id="px-pass"><span class="lab">Пароль</span><div class="field w"><input type="password" data-k="pxPass" autocomplete="off"></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-sliders"/></svg>Трекеры</h2>
+    <div class="set"><span class="lab">Добавлять трекеры к новым торрентам<small>По одному адресу в строке</small></span><button class="toggle" data-k="trkOn" data-dep="tr-list"></button></div>
+    <div class="set" id="tr-list"><span class="lab">Список трекеров</span>
+      <div class="field ta"><textarea data-k="trackers" rows="4" spellcheck="false">udp://tracker.opentrackr.org:1337/announce
+udp://open.tracker.cl:1337/announce
+wss://tracker.openwebtorrent.com</textarea></div></div>
+    <div class="set"><span class="lab">Объявляться на всех трекерах каждого уровня</span><button class="toggle" data-k="trkAll"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-sliders"/></svg>Особые лимиты</h2>
+    <div class="set"><span class="lab">Не ограничивать скорость в локальной сети</span><button class="toggle on" data-k="limLan"></button></div>
+    <div class="set"><span class="lab">Учитывать накладные расходы протокола</span><button class="toggle" data-k="limOverhead"></button></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-interface">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-palette"/></svg>Интерфейс</h2>
+    <div class="set"><span class="lab">Тема оформления</span>
+      <select class="sel" data-k="theme"><option value="dark" selected>Тёмная</option><option value="light">Светлая</option><option value="system">Как в системе</option></select></div>
+    <div class="set"><span class="lab">Акцентный цвет</span>
+      <div class="swatches" id="swatches">
+        <button class="sw on" data-c="#7c5cff"><i style="background:#7c5cff"></i></button>
+        <button class="sw" data-c="#2f7bff"><i style="background:#2f7bff"></i></button>
+        <button class="sw" data-c="#ec4899"><i style="background:#ec4899"></i></button>
+        <button class="sw" data-c="#f59e6b"><i style="background:#f59e6b"></i></button>
+        <button class="sw" data-c="#4b5563"><i style="background:#4b5563"></i></button>
+      </div></div>
+    <div class="set"><span class="lab">Язык интерфейса</span>
+      <select class="sel" data-k="lang"><option value="ru" selected>Русский</option><option value="en">English</option></select></div>
+    <div class="set"><span class="lab">Масштаб интерфейса</span>
+      <select class="sel" data-k="scale"><option value="90">90%</option><option value="100" selected>100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option></select></div>
+    <div class="set"><span class="lab">Компактный режим</span><button class="toggle" data-k="compact"></button></div>
+    <div class="set"><span class="lab">Анимации интерфейса</span><button class="toggle on" data-k="anim"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-grid"/></svg>Список торрентов</h2>
+    <div class="set"><span class="lab">Показывать панель деталей</span><button class="toggle on" data-k="details"></button></div>
+    <div class="set"><span class="lab">Чередовать цвет строк</span><button class="toggle" data-k="zebra"></button></div>
+    <div class="set"><span class="lab">Колонка «Размер»</span><button class="toggle on" data-k="col_size"></button></div>
+    <div class="set"><span class="lab">Колонка «Скорость»</span><button class="toggle on" data-k="col_speed"></button></div>
+    <div class="set"><span class="lab">Колонка «ETA»</span><button class="toggle on" data-k="col_eta"></button></div>
+    <div class="set"><span class="lab">Единицы скорости</span>
+      <select class="sel" data-k="units"><option value="bytes" selected>Байты (МБ/с)</option><option value="bits">Биты (Мбит/с)</option></select></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-monitor"/></svg>Окно</h2>
+    <div class="set"><span class="lab">Запускать свёрнутым</span><button class="toggle" data-k="startMin"></button></div>
+    <div class="set"><span class="lab">Закрытие окна сворачивает в трей</span><button class="toggle on" data-k="closeToTray"></button></div>
+    <div class="set"><span class="lab">Показывать значок в трее</span><button class="toggle on" data-k="trayIcon"></button></div>
+    <div class="set"><span class="lab">Показывать скорость в заголовке окна</span><button class="toggle" data-k="titleSpeed"></button></div>
+    <div class="set"><span class="lab">Всегда поверх остальных окон</span><button class="toggle" data-k="onTop"></button></div>
+    <div class="set"><span class="lab">Подтверждать удаление торрента</span><button class="toggle on" data-k="confirmDel"></button></div>
+    <div class="set"><span class="lab">Подтверждать выход при активных загрузках</span><button class="toggle on" data-k="confirmExit"></button></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-notify">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-bell"/></svg>События</h2>
+    <div class="set"><span class="lab">Загрузка завершена</span><button class="toggle on" data-k="n_done"></button></div>
+    <div class="set"><span class="lab">Ошибка загрузки</span><button class="toggle on" data-k="n_err"></button></div>
+    <div class="set"><span class="lab">Торрент добавлен</span><button class="toggle" data-k="n_added"></button></div>
+    <div class="set"><span class="lab">Достигнут лимит раздачи</span><button class="toggle" data-k="n_limit"></button></div>
+    <div class="set"><span class="lab">Мало места на диске</span>
+      <div class="ctl"><button class="toggle on" data-k="n_diskOn" data-dep="n-disk"></button>
+        <div class="field stepper lim" id="n-disk"><input type="number" data-k="n_disk" min="1" max="1000" value="10"><span class="unit">ГБ</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div></div>
+    <div class="set"><span class="lab">Порт недоступен или нет сети</span><button class="toggle on" data-k="n_net"></button></div>
+    <div class="set"><span class="lab">Доступно обновление приложения</span><button class="toggle on" data-k="n_upd"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-bell"/></svg>Способ уведомления</h2>
+    <div class="set"><span class="lab">Системные уведомления</span><button class="toggle on" data-k="n_sys"></button></div>
+    <div class="set"><span class="lab">Значок на панели задач с прогрессом</span><button class="toggle on" data-k="n_taskbar"></button></div>
+    <div class="set"><span class="lab">Показывать, только когда окно свёрнуто</span><button class="toggle" data-k="n_minOnly"></button></div>
+    <div class="set"><span class="lab">Звук уведомлений</span><button class="toggle" data-k="n_sound" data-dep="snd-row"></button></div>
+    <div class="set" id="snd-row"><span class="lab">Мелодия</span>
+      <div class="ctl"><select class="sel" data-k="n_tone" style="width:227px"><option value="880" selected>Колокольчик</option><option value="660">Мягкий</option><option value="1040">Высокий</option></select><button class="btn" data-act="beep">Проверить</button></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-clock"/></svg>Не беспокоить</h2>
+    <div class="set"><span class="lab">Тихие часы<small>Без уведомлений и звуков в выбранное время</small></span>
+      <button class="toggle" data-k="dndOn" data-dep="dnd-row"></button></div>
+    <div class="set" id="dnd-row"><span class="lab">Период</span>
+      <div class="ctl"><div class="field tm"><input type="time" data-k="dndFrom" value="23:00"></div><span class="dash">—</span><div class="field tm"><input type="time" data-k="dndTo" value="08:00"></div></div></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-privacy">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-users"/></svg>Обнаружение пиров</h2>
+    <div class="set"><span class="lab">DHT<small>Поиск пиров без трекера</small></span><button class="toggle on" data-k="dht"></button></div>
+    <div class="set"><span class="lab">Обмен пирами (PEX)</span><button class="toggle on" data-k="pex"></button></div>
+    <div class="set"><span class="lab">Обнаружение в локальной сети (LSD)</span><button class="toggle on" data-k="lsd"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-shield"/></svg>Шифрование и анонимность</h2>
+    <div class="set"><span class="lab">Шифрование протокола</span>
+      <select class="sel" data-k="enc"><option value="prefer" selected>Предпочитать</option><option value="require">Требовать</option><option value="off">Отключено</option></select></div>
+    <div class="set"><span class="lab">Анонимный режим<small>Не раскрывает название и версию клиента</small></span><button class="toggle" data-k="anon"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-shield"/></svg>Фильтр IP-адресов</h2>
+    <div class="set"><span class="lab">Блокировать адреса из списка</span>
+      <button class="toggle" data-k="blOn" data-dep="bl-1,bl-2"></button></div>
+    <div class="set" id="bl-1"><span class="lab">Файл чёрного списка</span>
+      <div class="field path"><input data-k="blPath" placeholder="ipfilter.dat"><button data-act="pick" title="Выбрать файл"><svg class="ic"><use href="#i-folder"/></svg></button></div></div>
+    <div class="set" id="bl-2"><span class="lab">Обновлять по ссылке</span>
+      <div class="field w"><input data-k="blUrl" placeholder="https://…"></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-db"/></svg>История и данные</h2>
+    <div class="set"><span class="lab">Помнить список торрентов между запусками</span><button class="toggle on" data-k="keepList"></button></div>
+    <div class="set"><span class="lab">Помнить историю поиска</span><button class="toggle on" data-k="keepSearch"></button></div>
+    <div class="set"><span class="lab">Отправлять анонимную статистику<small>Только версия приложения и ОС</small></span><button class="toggle" data-k="stats"></button></div>
+    <div class="set"><span class="lab">Очистка</span>
+      <div class="btns"><button class="btn" data-act="clear-history">Историю поиска</button><button class="btn" data-act="clear-done">Завершённые</button><button class="btn" data-act="clear-cache">Кэш</button></div></div>
+  </div>
+</section>
+
+<section class="sec" id="sec-advanced">
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-monitor"/></svg>Система</h2>
+    <div class="set"><span class="lab">Запускать вместе с системой</span><button class="toggle" data-k="autostart"></button></div>
+    <div class="set"><span class="lab">Не давать компьютеру засыпать во время загрузки</span><button class="toggle on" data-k="noSleep"></button></div>
+    <div class="set"><span class="lab">Открывать файлы .torrent в manytorrent</span><button class="btn" data-act="assoc-torrent">Назначить</button></div>
+    <div class="set"><span class="lab">Открывать magnet-ссылки в manytorrent</span><button class="btn" data-act="assoc-magnet">Назначить</button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-sliders"/></svg>Производительность</h2>
+    <div class="set"><span class="lab">Дисковый кэш</span>
+      <div class="field stepper lim"><input type="number" data-k="cache" min="8" max="2048" step="8" value="64"><span class="unit">МБ</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Потоков проверки хешей</span>
+      <div class="field stepper"><input type="number" data-k="hashThreads" min="1" max="16" value="2"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Проверять хеши при запуске</span><button class="toggle" data-k="recheckStart"></button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-globe"/></svg>Удалённое управление</h2>
+    <div class="set"><span class="lab">Веб-интерфейс<small>Управление клиентом из браузера</small></span>
+      <button class="toggle" data-k="webOn" data-dep="web-1,web-2,web-3"></button></div>
+    <div class="set" id="web-1"><span class="lab">Порт</span>
+      <div class="field stepper"><input type="number" data-k="webPort" min="1" max="65535" value="8080"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set" id="web-2"><span class="lab">Логин</span><div class="field w"><input data-k="webUser" value="admin" autocomplete="off"></div></div>
+    <div class="set" id="web-3"><span class="lab">Пароль</span><div class="field w"><input type="password" data-k="webPass" autocomplete="off"></div></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-file"/></svg>Журнал</h2>
+    <div class="set"><span class="lab">Вести журнал событий</span><button class="toggle on" data-k="logOn" data-dep="log-1,log-2"></button></div>
+    <div class="set" id="log-1"><span class="lab">Уровень журнала</span>
+      <select class="sel" data-k="logLevel"><option value="error">Только ошибки</option><option value="warn">Предупреждения</option><option value="info" selected>Информация</option><option value="debug">Отладка</option></select></div>
+    <div class="set" id="log-2"><span class="lab">Максимальный размер файла</span>
+      <div class="field stepper lim"><input type="number" data-k="logSize" min="1" max="500" value="10"><span class="unit">МБ</span><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>
+    <div class="set"><span class="lab">Просмотр</span><button class="btn" data-act="open-log">Открыть журнал</button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-refresh"/></svg>Обновления</h2>
+    <div class="set"><span class="lab">Проверять обновления</span><button class="toggle on" data-k="updCheck"></button></div>
+    <div class="set"><span class="lab">Канал обновлений</span>
+      <select class="sel" data-k="updChannel"><option value="stable" selected>Стабильный</option><option value="beta">Бета</option></select></div>
+    <div class="set"><span class="lab">Устанавливать обновления автоматически</span><button class="toggle" data-k="updAuto"></button></div>
+    <div class="set"><span class="lab">Текущая версия 1.0.0</span><button class="btn" data-act="check-update">Проверить сейчас</button></div>
+  </div>
+
+  <div class="card">
+    <h2><svg class="ic"><use href="#i-db"/></svg>Данные приложения</h2>
+    <div class="set"><span class="lab">Резервная копия настроек</span>
+      <div class="btns"><button class="btn" data-act="export">Экспорт</button><button class="btn" data-act="import">Импорт</button><input type="file" id="imp" accept=".json" hidden></div></div>
+    <div class="set"><span class="lab">Папка с данными приложения</span><button class="btn" data-act="open-data">Открыть</button></div>
+    <div class="set"><span class="lab">Сбросить все настройки<small>Вернёт значения по умолчанию</small></span><button class="btn danger" data-act="reset">Сбросить</button></div>
+  </div>
+</section>
+
+<div class="empty hid" id="s-empty"><div><svg class="ic"><use href="#i-search"/></svg>Ничего не найдено</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- О ПРОГРАММЕ -->
+    <section class="view" id="view-about">
+      <div class="about">
+        <svg class="logo"><use href="#i-logo"/></svg>
+        <h1>manytorrent</h1>
+        <p>Лёгкий торрент-клиент на Electron и WebTorrent.<br>Поддерживает magnet-ссылки и .torrent файлы.</p>
+        <span class="chip ver" id="ver2">v1.0.0</span>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ДОБАВЛЕНИЕ ТОРРЕНТА -->
+<div class="modal" id="modal">
+  <div class="dialog">
+    <h3>Добавить торрент</h3>
+    <p>Вставьте magnet-ссылку или выберите .torrent файл</p>
+    <div class="field"><input id="magnet" placeholder="magnet:?xt=urn:btih:…" autocomplete="off"></div>
+    <div class="dlg-actions">
+      <button class="btn" id="m-file">Выбрать файл…</button>
+      <input type="file" id="m-input" accept=".torrent" hidden>
+      <span class="spacer"></span>
+      <button class="btn" id="m-cancel">Отмена</button>
+      <button class="btn primary" id="m-ok">Добавить</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal-del">
+  <div class="dialog">
+    <h3>Удалить торрент?</h3>
+    <p id="del-name" class="del-name"></p>
+    <label class="check"><input type="checkbox" id="del-files"><span>Также удалить скачанные файлы с диска</span></label>
+    <div class="dlg-actions">
+      <span class="spacer"></span>
+      <button class="btn" id="del-cancel">Отмена</button>
+      <button class="btn danger-solid" id="del-ok">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<div class="dropzone" id="dropzone"><div><svg class="ic"><use href="#i-download"/></svg><b>Отпустите, чтобы добавить</b><span>.torrent файлы или magnet-ссылки</span></div></div>
+
+<div class="toast" id="toast"></div>
+
+<script src="renderer.js"></script>
+</body>
+</html>
