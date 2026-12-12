@@ -1,0 +1,87 @@
+name: Build Electron App
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+
+    - name: Check that tag matches package.json version
+      if: startsWith(github.ref, 'refs/tags/v')
+      shell: pwsh
+      env:
+        TAG_NAME: ${{ github.ref_name }}
+      run: |
+        $tag = $env:TAG_NAME.TrimStart('v')
+        $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+        if ($tag -ne $version) { throw "Tag v$tag does not match version $version in package.json" }
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Ensure Electron binary is downloaded
+      run: node node_modules/electron/install.js
+
+    - name: Build App
+      run: npm run build
+
+    - name: Ensure latest.yml exists
+      shell: pwsh
+      run: |
+        # Safety net: the app updater needs latest.yml, normally electron-builder writes it.
+        if (-not (Test-Path dist/latest.yml)) {
+          $exe = Get-ChildItem dist -Filter 'manytorrent-Setup-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Installer not found in dist' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $sha512 = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $exe.FullName -Algorithm SHA512).Hash))
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+          $yml = "version: $version`nfiles:`n  - url: $($exe.Name)`n    sha512: $sha512`n    size: $($exe.Length)`npath: $($exe.Name)`nsha512: $sha512`nreleaseDate: '$date'`n"
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist/latest.yml'), $yml)
+          Write-Host "Generated latest.yml"
+        }
+        Get-Content dist/latest.yml
+
+    - name: Upload Build Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: manytorrent-Windows
+        path: dist/win-unpacked/
+
+    - name: Upload Installer Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: manytorrent-Installer
+        path: dist/manytorrent-Setup-*.exe
+
+    - name: Zip Build Folder
+      run: Compress-Archive -Path dist/win-unpacked/* -DestinationPath manytorrent-Build.zip
+
+    - name: Upload to Release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          manytorrent-Build.zip
+          dist/manytorrent-Setup-*.exe
+          dist/manytorrent-Setup-*.exe.blockmap
+          dist/latest.yml
+        tag_name: ${{ github.ref_name }}
+        generate_release_notes: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
