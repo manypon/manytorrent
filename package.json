@@ -9,14 +9,18 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/engine.test.mjs",
-    "test:ui": "node test/ui.test.mjs"
+    "test:ui": "node test/ui.test.mjs",
+    "build": "electron-builder --win --publish never",
+    "pack": "electron-builder --dir --publish never"
   },
   "dependencies": {
     "parse-torrent": "^11.0.24",
     "webtorrent": "^3.0.21"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "26.18.0"
   },
-  "type": "module"
+  "type": "module",
+  "author": "manytorrent"
 }

@@ -1,0 +1,38 @@
+appId: com.manytorrent.app
+productName: manytorrent
+copyright: manytorrent
+
+directories:
+  output: dist
+
+files:
+  - package.json
+  - src/**/*
+  - assets/**/*
+
+# Все нативные модули (utp-native и др.) поставляются с готовыми N-API-сборками,
+# поэтому пересборка под Electron не нужна.
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: assets/icon.png
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-Setup-${version}.${ext}
+
+# Сопоставление файлов .torrent и ссылок magnet: с приложением
+fileAssociations:
+  - ext: torrent
+    name: Torrent
+    description: Torrent файл
+    mimeType: application/x-bittorrent
+protocols:
+  - name: Magnet
+    schemes:
+      - magnet

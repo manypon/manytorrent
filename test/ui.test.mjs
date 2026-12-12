@@ -14,7 +14,9 @@ const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
 
 const ROOT = path.resolve(import.meta.dirname, '..')
-const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
+// MT_BIN: путь к собранному приложению (проверка упаковки); MT_DEFAULT_NET=1: не отключать DHT, uTP и UPnP
+const BIN = process.env.MT_BIN
+const ELECTRON = BIN || path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
 const SHOTS = process.env.SHOT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'mt-shots-'))
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ui-'))
 const dataDir = path.join(tmp, 'data')
@@ -32,7 +34,8 @@ const stage = name => console.log(`\n[${++step}] ${name}`)
 
 // Настройки для теста: всё по loopback, закрытие окна завершает приложение
 fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({
-  path: dlDir, dht: false, lsd: false, upnp: false, utp: false,
+  path: dlDir,
+  ...(process.env.MT_DEFAULT_NET ? {} : { dht: false, lsd: false, upnp: false, utp: false }),
   closeToTray: false, confirmExit: false, trayIcon: false, n_sys: false
 }))
 
@@ -49,7 +52,7 @@ let browser = null
 const pageErrors = []
 
 async function launch () {
-  proc = spawn(ELECTRON, ['.', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${PORT}`], {
+  proc = spawn(ELECTRON, [...(BIN ? [] : ['.']), '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${PORT}`], {
     cwd: ROOT,
     env: { ...process.env, MANYTORRENT_DATA: dataDir },
     stdio: ['ignore', 'pipe', 'pipe']
