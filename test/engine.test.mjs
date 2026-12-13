@@ -191,3 +191,73 @@ test('остановка раздачи по достижении лимита �
   await engine.remove(r.id, { deleteFiles: true })
   await engine.destroy()
 })
+
+test('окно добавления: свой путь, выбор файлов, отмена, magnet с метаданными', async t => {
+  const a = crypto.randomBytes(512 * 1024)
+  const b = crypto.randomBytes(512 * 1024)
+  const c = crypto.randomBytes(512 * 1024)
+  a.name = 'a.bin'; b.name = 'b.bin'; c.name = 'c.bin'
+  const multi = await new Promise(resolve => seeder.seed([a, b, c], { name: 'pack' }, resolve))
+  const multiFile = Buffer.from(multi.torrentFile)
+  const port = seeder.address().port
+
+  const customDir = path.join(tmp, 'custom', 'nested')
+  const engine = new Engine({ stateFile: path.join(tmp, 'state2.json'), getSettings, clientOpts, tickMs: 200 })
+  t.after(() => engine.destroy())
+  await engine.init()
+
+  // предпросмотр .torrent: файлы видны, ничего ещё не добавлено
+  const pre = await engine.prepareFile(multiFile)
+  assert.equal(pre.ok, true)
+  assert.equal(pre.name, 'pack')
+  assert.equal(pre.files.length, 3)
+  assert.equal(pre.size, 3 * 512 * 1024)
+  assert.equal(engine.list().length, 0, 'до подтверждения в списке пусто')
+
+  // отмена
+  assert.equal(await engine.cancelPending(pre.id), true)
+  assert.equal((await engine.confirm(pre.id, {})).ok, false, 'после отмены подтвердить нельзя')
+
+  // нужно выбрать хотя бы один файл
+  const pre2 = await engine.prepareFile(multiFile)
+  assert.equal((await engine.confirm(pre2.id, { path: customDir, selected: [] })).ok, false)
+
+  // выбираем только a и c в своей папке
+  const idxA = pre2.files.findIndex(f => f.path.endsWith('a.bin'))
+  const idxC = pre2.files.findIndex(f => f.path.endsWith('c.bin'))
+  const res = await engine.confirm(pre2.id, { path: customDir, selected: [idxA, idxC] })
+  assert.equal(res.ok, true)
+  const item = () => engine.list().find(x => x.id === res.id)
+  assert.equal(item().size, 2 * 512 * 1024, 'размер считается по выбранным файлам')
+  assert.equal(item().path, customDir)
+  engine.addPeer(res.id, `127.0.0.1:${port}`)
+  await waitFor(() => item().state === 'seeding', { timeout: 60000, label: 'завершение частичной загрузки' })
+  assert.equal(Math.round(item().progress), 100)
+  const root = path.join(customDir, 'pack')
+  assert.equal(sha(fs.readFileSync(path.join(root, 'a.bin'))), sha(a))
+  assert.equal(sha(fs.readFileSync(path.join(root, 'c.bin'))), sha(c))
+  assert.equal(fs.existsSync(path.join(root, 'b.bin')), false, 'снятый файл не скачан')
+
+  // дубликат
+  assert.equal((await engine.prepareFile(multiFile)).duplicate, true)
+
+  // magnet: метаданные приходят событием, без добавления в список
+  const small = await new Promise(resolve => seeder.seed(crypto.randomBytes(256 * 1024), { name: 'm.bin' }, resolve))
+  const magnet = `${small.magnetURI}&x.pe=127.0.0.1:${port}`
+  const metas = []
+  engine.on('pending-meta', m => metas.push(m))
+  const mp = await engine.prepareMagnet(magnet)
+  assert.equal(mp.ok, true)
+  assert.equal(mp.hasMeta, false)
+  await waitFor(() => metas.length, { label: 'метаданные magnet' })
+  assert.equal(metas[0].files[0].length, 256 * 1024)
+  assert.equal(engine.list().length, 1, 'magnet в списке до подтверждения не появился')
+  const dir2 = path.join(tmp, 'custom2')
+  const r2 = await engine.confirm(mp.id, { path: dir2, selected: [0], start: true })
+  assert.equal(r2.ok, true)
+  engine.addPeer(r2.id, `127.0.0.1:${port}`)
+  await waitFor(() => engine.list().find(x => x.id === r2.id)?.state === 'seeding', { timeout: 60000, label: 'magnet загружен' })
+  assert.ok(fs.existsSync(path.join(dir2, 'm.bin')))
+
+  await engine.destroy()
+})

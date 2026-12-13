@@ -26,6 +26,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   artifactName: ${productName}-Setup-${version}.${ext}
 
+# Автообновление: electron-builder записывает адрес репозитория в приложение (берёт из git remote или package.json)
+publish:
+  - provider: github
+
 # Сопоставление файлов .torrent и ссылок magnet: с приложением
 fileAssociations:
   - ext: torrent

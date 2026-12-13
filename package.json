@@ -11,9 +11,10 @@
     "test": "node test/engine.test.mjs",
     "test:ui": "node test/ui.test.mjs",
     "build": "electron-builder --win --publish never",
-    "pack": "electron-builder --dir --publish never"
+    "pack": "electron-builder --dir --publish never -c.publish.provider=github -c.publish.owner=local -c.publish.repo=local"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "parse-torrent": "^11.0.24",
     "webtorrent": "^3.0.21"
   },

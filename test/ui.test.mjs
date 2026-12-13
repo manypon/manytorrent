@@ -21,6 +21,7 @@ const SHOTS = process.env.SHOT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'mt-
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-ui-'))
 const dataDir = path.join(tmp, 'data')
 const dlDir = path.join(tmp, 'downloads')
+const customDir = path.join(tmp, 'my-folder', 'games')
 const PORT = 9333
 fs.mkdirSync(dataDir, { recursive: true })
 fs.mkdirSync(dlDir, { recursive: true })
@@ -57,6 +58,7 @@ async function launch () {
     env: { ...process.env, MANYTORRENT_DATA: dataDir },
     stdio: ['ignore', 'pipe', 'pipe']
   })
+  if (process.env.MT_VERBOSE) { proc.stdout.on('data', d => process.stdout.write('[out] ' + d)); proc.stderr.on('data', d => process.stdout.write('[err] ' + d)) }
   proc.stderr.on('data', d => { const s = String(d); if (/error/i.test(s) && !/NODE_OPTION|dbus|gpu|vaapi|libva|gbm|egl|viz|sandbox/i.test(s)) log('[electron] ' + s.trim().slice(0, 200)) })
   for (let i = 0; i < 100; i++) {
     try { const r = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (r.ok) break } catch {}
@@ -79,7 +81,7 @@ async function launch () {
 async function quit (page) {
   const exited = new Promise(resolve => proc.once('exit', resolve))
   await page.evaluate(() => window.electronAPI.close()).catch(() => {})
-  await Promise.race([exited, sleep(15000)])
+  const q0 = Date.now(); await Promise.race([exited, sleep(Number(process.env.MT_QUIT_WAIT) || 15000)]); if (process.env.MT_VERBOSE) console.log('quit ms', Date.now() - q0, proc.exitCode, proc.signalCode)
   await browser.close().catch(() => {})
   if (proc.exitCode === null) { proc.kill('SIGKILL'); throw new Error('Приложение не завершилось само') }
 }
@@ -107,18 +109,53 @@ try {
   stage('Добавление magnet-ссылки и загрузка')
   await page.fill('#magnet', magnet)
   await page.click('#m-ok')
+  await page.waitForSelector('#modal-add.open')
+  assert.equal(await page.inputValue('#ad-path'), dlDir, 'в окне подставлена папка из настроек')
+  await page.waitForFunction(() => document.querySelectorAll('#ad-tree .ad-row').length === 1, null, { timeout: 90000 })
+  assert.match(await page.locator('#ad-name').innerText(), /ubuntu-test\.iso/)
+  assert.match(await page.locator('#ad-size').innerText(), /6\.0 МБ/)
+  await page.waitForFunction(() => /Свободно/.test(document.querySelector('#ad-free')?.textContent || ''), null, { timeout: 5000 })
+  await page.screenshot({ path: path.join(SHOTS, '1b-add-dialog.png') })
+  // нельзя добавить без выбранных файлов
+  await page.click('#ad-none')
+  await page.click('#ad-ok')
+  await page.waitForSelector('#toast.show')
+  assert.match(await page.locator('#toast').innerText(), /хотя бы один файл/)
+  await page.click('#ad-all')
+  await page.fill('#ad-path', customDir)
+  await page.click('#ad-ok')
+  await page.waitForSelector('#modal-add.open', { state: 'hidden' })
   await page.waitForSelector('.row')
   await page.waitForFunction(() => /100%/.test(document.querySelector('.row .pct')?.textContent || ''), null, { timeout: 60000 })
   await page.waitForFunction(() => /Раздаётся/.test(document.querySelector('.row .t-state')?.textContent || ''), null, { timeout: 15000 })
   assert.match(await rowText(page, '.t-name'), /ubuntu-test\.iso/)
-  const file = path.join(dlDir, 'ubuntu-test.iso')
+  const file = path.join(customDir, 'ubuntu-test.iso')
   assert.equal(sha(fs.readFileSync(file)), sha(payload), 'файл на диске совпадает с оригиналом')
   assert.match(await page.locator('#d-name').innerText(), /ubuntu-test/)
   await sleep(1000) // дать закончиться анимации полосы прогресса
   assert.equal(await page.evaluate(() => document.querySelector('.row .bar i').style.width), '100%')
   assert.ok(await page.evaluate(() => { const b = document.querySelector('.row .bar i'); return b.offsetWidth >= b.parentElement.offsetWidth - 1 }), 'полоса заполнена целиком')
   await page.screenshot({ path: path.join(SHOTS, '2-seeding.png') })
-  log('6 МБ скачаны через интерфейс, хеш файла совпал, торрент раздаётся')
+  log('6 МБ скачаны в выбранную папку, хеш файла совпал, торрент раздаётся')
+
+  stage('Вкладки нижней панели')
+  await page.click('#dtabs [data-dt="files"]')
+  await page.waitForFunction(() => /ubuntu-test\.iso/.test(document.querySelector('#dp-files')?.textContent || ''), null, { timeout: 8000 })
+  assert.match(await page.locator('#dp-files').innerText(), /100\.0%/)
+  await page.click('#dtabs [data-dt="info"]')
+  await page.waitForFunction(() => /Параметры передачи/.test(document.querySelector('#dp-info')?.textContent || ''), null, { timeout: 8000 })
+  const infoText = await page.locator('#dp-info').innerText()
+  assert.ok(infoText.toUpperCase().includes(seeded.infoHash.toUpperCase()), 'в «Информации» виден хеш торрента')
+  assert.ok(infoText.includes(customDir), 'в «Информации» виден путь сохранения')
+  await page.screenshot({ path: path.join(SHOTS, '2b-info-tab.png') })
+  await page.click('#dtabs [data-dt="trackers"]')
+  await page.waitForFunction(() => document.querySelectorAll('#dp-trackers .dt').length >= 1, null, { timeout: 8000 })
+  await page.click('#dtabs [data-dt="peers"]')
+  await page.waitForFunction(() => document.querySelector('#dp-peers')?.textContent.trim().length > 0, null, { timeout: 8000 })
+  await page.click('#dtabs [data-dt="graphs"]')
+  assert.ok(await page.locator('#chart2').isVisible(), 'вкладка Graphs показывает график')
+  await page.click('#dtabs [data-dt="main"]')
+  log('вкладки Файлы, Информация, Трекеры, Пиры, Graphs открываются и показывают данные')
 
   stage('Остановка и запуск кнопкой в строке')
   await page.click('.row [data-act="toggle"]')
@@ -176,7 +213,7 @@ try {
   await page.click('#del-ok')
   await page.waitForFunction(() => !document.querySelector('.row'))
   await sleep(500)
-  assert.ok(!fs.existsSync(path.join(dlDir, 'ubuntu-test.iso')), 'файл удалён с диска')
+  assert.ok(!fs.existsSync(path.join(customDir, 'ubuntu-test.iso')), 'файл удалён с диска')
   log('торрент и файл удалены, список пуст')
 
   stage('Итог')

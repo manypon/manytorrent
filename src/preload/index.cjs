@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     addMagnet: uri => invoke('torrents:addMagnet', uri),
     addFile: (name, data) => invoke('torrents:addFile', name, data),
     pick: () => invoke('torrents:pick'),
+    confirm: (id, opts) => invoke('torrents:confirm', id, opts),
+    cancel: id => invoke('torrents:cancel', id),
+    details: id => invoke('torrents:details', id),
     pause: id => invoke('torrents:pause', id),
     resume: id => invoke('torrents:resume', id),
     stopSeeding: id => invoke('torrents:stopSeeding', id),
@@ -39,19 +42,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   dialog: {
     folder: () => invoke('dialog:folder'),
-    file: () => invoke('dialog:file')
+    file: () => invoke('dialog:file'),
+    diskFree: p => invoke('dialog:diskFree', p)
   },
 
   app: {
     info: () => invoke('app:info'),
     openData: () => invoke('app:openData'),
-    assocMagnet: () => invoke('app:assocMagnet')
+    assocMagnet: () => invoke('app:assocMagnet'),
+    ready: () => invoke('app:ready'),
+    checkUpdate: () => invoke('updates:check'),
+    installUpdate: () => invoke('updates:install'),
+    updateStatus: () => invoke('updates:status')
   },
 
   on: {
     update: cb => on('torrents:update', cb),
     toast: cb => on('app:toast', cb),
     beep: cb => on('app:beep', cb),
-    maximized: cb => on('win:maximized', cb)
+    maximized: cb => on('win:maximized', cb),
+    updateStatus: cb => on('update:status', cb),
+    addOpen: cb => on('add:open', cb),
+    addMeta: cb => on('add:meta', cb)
   }
 })

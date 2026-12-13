@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { Engine } from './engine.js'
 import { SettingsStore, DEFAULTS } from './settings.js'
 import { readJson, writeJsonAtomic } from './fsutil.js'
+import { setupUpdater } from './updater.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 const RENDERER_DIR = path.join(ROOT, 'src', 'renderer')
@@ -23,6 +24,7 @@ let engine = null
 let settings = null
 let quitting = false
 let engineClosed = false
+let updater = null
 let sleepBlocker = null
 let lastAggregate = ''
 
@@ -39,7 +41,7 @@ app.on('second-instance', (_event, argv) => {
 })
 
 // macOS: ссылки magnet: и файлы .torrent
-app.on('open-url', (event, url) => { event.preventDefault(); engine?.addMagnet(url).then(r => reportAdd(r)) })
+app.on('open-url', (event, url) => { event.preventDefault(); intakeMagnet(url) })
 app.on('open-file', (event, file) => { event.preventDefault(); addFromPath(file) })
 
 /* ---------- запуск ---------- */
@@ -62,6 +64,8 @@ app.whenReady().then(async () => {
   createWindow()
   applyMainSettings(['trayIcon', 'onTop', 'autostart', 'noSleep'], { toEngine: false })
   registerIpc()
+  updater = setupUpdater({ app, getSettings: () => settings.data, send })
+  updater.start()
   handleArgs(process.argv)
 
   app.on('activate', () => showWindow())
@@ -261,6 +265,7 @@ function wireEngine () {
   engine.on('torrent-error', (t, message) => notify('error', `Ошибка: ${t.name}`, message))
   engine.on('limit', t => notify('limit', 'Достигнут лимит раздачи', t.name))
   engine.on('warning', message => send('app:toast', message))
+  engine.on('pending-meta', meta => send('add:meta', meta))
 }
 
 function inQuietHours (s) {
@@ -294,15 +299,54 @@ function reportAdd (result) {
   else if (result.duplicate) send('app:toast', `Такой торрент уже есть: ${result.name}`)
 }
 
+// Предпросмотры, пришедшие до готовности страницы (запуск из командной строки)
+let rendererReady = false
+const openQueue = []
+function openAddDialog (preview) {
+  if (rendererReady) send('add:open', preview)
+  else openQueue.push(preview)
+}
+
+/** Показать окно добавления или добавить сразу — как выбрано в настройках */
+function finishIntake (result, { direct, sourcePath = null }) {
+  if (!result.ok || result.duplicate) return result
+  if (settings.data.addDialog === false) {
+    return direct().then(r => {
+      if (r.ok && !r.duplicate && sourcePath && settings.data.delTorrent) { try { fs.unlinkSync(sourcePath) } catch {} }
+      return r
+    })
+  }
+  return { ok: true, pending: result }
+}
+
+async function intakeMagnet (uri) {
+  if (typeof uri !== 'string' || uri.length > 8192) return { ok: false, error: 'Некорректная ссылка' }
+  const dialogOn = settings.data.addDialog !== false
+  const prep = dialogOn ? await engine.prepareMagnet(uri) : await engine.prepareMagnet(uri, { wait: false })
+  const result = await finishIntake(prep, { direct: () => engine.confirm(prep.id, {}) })
+  return result
+}
+
+async function intakeFile (data, sourcePath = null) {
+  const prep = await engine.prepareFile(data, { sourcePath })
+  return finishIntake(prep, { direct: () => engine.confirm(prep.id, {}), sourcePath })
+}
+
+/** Для запусков извне: результат показываем окном или тостом */
+function dispatch (result) {
+  if (result?.pending) { showWindow(); openAddDialog(result.pending) } else reportAdd(result)
+}
+
+function readTorrentFile (file) {
+  const stat = fs.statSync(file)
+  if (!stat.isFile() || stat.size > MAX_TORRENT_BYTES) throw new Error('Файл слишком большой или не найден')
+  return fs.readFileSync(file)
+}
+
 async function addFromPath (file) {
   try {
-    const stat = fs.statSync(file)
-    if (!stat.isFile() || stat.size > MAX_TORRENT_BYTES) return { ok: false, error: 'Файл слишком большой или не найден' }
-    const result = await engine.addTorrentFile(fs.readFileSync(file))
-    if (result.ok && !result.duplicate && settings.data.delTorrent) {
-      try { fs.unlinkSync(file) } catch {}
-    }
-    reportAdd(result)
+    const result = await intakeFile(readTorrentFile(file), file)
+    dispatch(result)
     return result
   } catch (err) {
     return { ok: false, error: `Не удалось прочитать файл: ${err.message}` }
@@ -311,9 +355,24 @@ async function addFromPath (file) {
 
 function handleArgs (argv) {
   for (const arg of argv.slice(1)) {
-    if (/^magnet:/i.test(arg)) engine.addMagnet(arg).then(reportAdd)
+    if (/^magnet:/i.test(arg)) intakeMagnet(arg).then(dispatch)
     else if (/\.torrent$/i.test(arg) && fs.existsSync(arg)) addFromPath(arg)
   }
+}
+
+async function freeSpace (target) {
+  let dir = path.resolve(String(target || ''))
+  for (let i = 0; i < 64; i++) {
+    try {
+      const st = await fs.promises.statfs(dir)
+      return Number(st.bavail) * Number(st.bsize)
+    } catch {
+      const up = path.dirname(dir)
+      if (up === dir) return null
+      dir = up
+    }
+  }
+  return null
 }
 
 /* ---------- IPC ---------- */
@@ -335,14 +394,11 @@ function registerIpc () {
   on('win:close', () => win?.close())
 
   handle('torrents:list', () => engine.list())
-  handle('torrents:addMagnet', async uri => {
-    if (typeof uri !== 'string' || uri.length > 8192) return { ok: false, error: 'Некорректная ссылка' }
-    return engine.addMagnet(uri)
-  })
+  handle('torrents:addMagnet', uri => intakeMagnet(uri))
   handle('torrents:addFile', async (name, data) => {
     const bytes = data instanceof ArrayBuffer ? data.byteLength : data?.byteLength
     if (!bytes || bytes > MAX_TORRENT_BYTES) return { ok: false, error: 'Файл пустой или слишком большой' }
-    return engine.addTorrentFile(Buffer.from(data))
+    return intakeFile(Buffer.from(data))
   })
   handle('torrents:pick', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -352,9 +408,36 @@ function registerIpc () {
     })
     if (canceled) return []
     const results = []
-    for (const file of filePaths) results.push(await addFromPath(file))
+    for (const file of filePaths) {
+      try {
+        results.push(await intakeFile(readTorrentFile(file), file))
+      } catch (err) {
+        results.push({ ok: false, error: `Не удалось прочитать файл: ${err.message}` })
+      }
+    }
     return results
   })
+  handle('torrents:confirm', async (id, opts) => {
+    if (!isId(id) || !opts || typeof opts !== 'object') return { ok: false, error: 'Некорректный запрос' }
+    const clean = {}
+    if (typeof opts.path === 'string' && opts.path.length <= 1024) clean.path = opts.path
+    if (Array.isArray(opts.selected) && opts.selected.length <= 100000 && opts.selected.every(Number.isInteger)) clean.selected = opts.selected
+    if (typeof opts.start === 'boolean') clean.start = opts.start
+    if (opts.top === true) clean.top = true
+    const result = await engine.confirm(id, clean)
+    if (result.ok && !result.duplicate && result.sourcePath && settings.data.delTorrent) {
+      try { fs.unlinkSync(result.sourcePath) } catch {}
+    }
+    if (result.ok && clean.path && !result.duplicate) {
+      const recent = [clean.path, ...(settings.data.recentPaths || []).filter(p => p !== clean.path)].slice(0, 8)
+      settings.setMany({ recentPaths: recent })
+    }
+    delete result.sourcePath
+    if (result.ok && result.duplicate) reportAdd(result)
+    return result
+  })
+  handle('torrents:cancel', id => isId(id) && engine.cancelPending(id))
+  handle('torrents:details', id => (isId(id) ? engine.details(id) : null))
   handle('torrents:pause', id => isId(id) && engine.pause(id))
   handle('torrents:resume', id => isId(id) && engine.resume(id))
   handle('torrents:stopSeeding', id => isId(id) && engine.stopSeeding(id))
@@ -395,6 +478,15 @@ function registerIpc () {
   handle('dialog:folder', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })
     return canceled ? null : filePaths[0]
+  })
+  handle('dialog:diskFree', p => (typeof p === 'string' && p.length <= 1024 ? freeSpace(p) : null))
+  handle('updates:check', () => updater.check({ byUser: true }))
+  handle('updates:install', () => updater.install())
+  handle('updates:status', () => updater.getStatus())
+  handle('app:ready', () => {
+    rendererReady = true
+    while (openQueue.length) send('add:open', openQueue.shift())
+    return true
   })
   handle('dialog:file', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ['openFile'] })

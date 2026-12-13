@@ -320,16 +320,21 @@ const modal = $('#modal')
 function openAdd () { modal.classList.add('open'); $('#magnet').value = ''; $('#magnet').focus() }
 const closeAdd = () => modal.classList.remove('open')
 
+function handleAddResult (r) {
+  if (!r) return
+  if (r.pending) enqueueAdd(r.pending)
+  else reportAdd(r)
+}
 async function addMagnet (uri) {
-  if (!api) return demo.add(demoNameFromMagnet(uri))
+  if (!api) { const r = demoPrepare(demoNameFromMagnet(uri)); handleAddResult(r); return r }
   const r = await api.torrents.addMagnet(uri)
-  reportAdd(r)
+  handleAddResult(r)
   return r
 }
 async function addTorrentBlob (file) {
-  if (!api) return demo.add(file.name.replace(/\.torrent$/i, ''))
+  if (!api) { const r = demoPrepare(file.name.replace(/\.torrent$/i, '')); handleAddResult(r); return r }
   const r = await api.torrents.addFile(file.name, await file.arrayBuffer())
-  reportAdd(r)
+  handleAddResult(r)
   return r
 }
 function reportAdd (r) {
@@ -347,6 +352,25 @@ function demoNameFromMagnet (v) {
   if (m) { try { return decodeURIComponent(m[1].replace(/\+/g, ' ')) } catch {} }
   return 'Новый торрент'
 }
+// В браузерном демо-режиме предпросмотр собирается из выдуманных файлов
+function demoPrepare (name) {
+  const files = [
+    { path: name + '/Video/part 1.mkv', length: 2.4 * GB },
+    { path: name + '/Video/part 2.mkv', length: 2.1 * GB },
+    { path: name + '/Subtitles/ru.srt', length: 84 * KB },
+    { path: name + '/Subtitles/en.srt', length: 79 * KB },
+    { path: name + '/Extras/Poster.jpg', length: 3.2 * MB },
+    { path: name + '/README.txt', length: 2 * KB }
+  ].map(f => ({ path: f.path, length: Math.round(f.length) }))
+  return {
+    ok: true,
+    pending: {
+      id: 'demo' + Date.now().toString(16) + Math.floor(Math.random() * 1e4), name, files, hasMeta: true,
+      size: files.reduce((a, f) => a + f.length, 0), created: Date.now() - 86400000 * 12,
+      comment: 'Демонстрационный торрент'
+    }
+  }
+}
 
 $('#b-add').addEventListener('click', openAdd)
 $('#m-cancel').addEventListener('click', closeAdd)
@@ -361,13 +385,259 @@ $('#magnet').addEventListener('keydown', e => { if (e.key === 'Enter') $('#m-ok'
 $('#m-file').addEventListener('click', async () => {
   if (!api) { $('#m-input').click(); return }
   const results = await api.torrents.pick()
-  if (results.length) { closeAdd(); const ok = results.find(r => r && r.ok && r.id); if (ok) selectNewest(ok.id) }
+  if (results.length) { closeAdd(); results.forEach(handleAddResult) }
 })
 $('#m-input').addEventListener('change', async e => {
   for (const f of e.target.files) await addTorrentBlob(f)
   closeAdd()
   e.target.value = ''
 })
+
+/* ---------- окно выбора папки и файлов ---------- */
+const modalAdd = $('#modal-add')
+const addQueue = []
+let ad = null // { pd, nodes, root, sel:Set, open:Set, free }
+let freeTimer = null
+
+function enqueueAdd (pd) {
+  if (ad?.pd.id === pd.id || addQueue.some(q => q.id === pd.id)) return
+  if (ad) { addQueue.push(pd); updateQueueChip(); return }
+  openPreview(pd)
+}
+function updateQueueChip () {
+  const chip = $('#ad-queue')
+  chip.hidden = !addQueue.length
+  chip.textContent = 'ещё ' + addQueue.length
+}
+
+const splitPath = p => String(p).split(/[\\/]+/).filter(Boolean)
+
+function buildTree (files) {
+  const nodes = []
+  const root = { id: 0, name: '', kids: [], files: [], dir: true, depth: -1 }
+  nodes.push(root)
+  files.forEach((f, idx) => {
+    const parts = splitPath(f.path)
+    let cur = root
+    parts.forEach((part, i) => {
+      const last = i === parts.length - 1
+      let child = last ? null : cur.kids.find(k => k.dir && k.name === part)
+      if (!child) {
+        child = { id: nodes.length, name: part, kids: [], files: [], dir: !last, depth: i, len: 0 }
+        nodes.push(child)
+        cur.kids.push(child)
+      }
+      child.files.push(idx)
+      if (last) { child.idx = idx; child.len = f.length }
+      cur = child
+    })
+  })
+  root.files = files.map((_, i) => i)
+  return { nodes, root }
+}
+
+function openPreview (pd) {
+  const folder = String(S.path || store.get('path', '') || '').trim()
+  ad = { pd, nodes: [], root: null, sel: new Set(), open: new Set(), free: null, folder }
+  setPreviewData(pd)
+  $('#ad-path').value = folder
+  $('#ad-start').checked = S.autoStart !== false
+  $('#ad-top').checked = false
+  $('#ad-never').checked = false
+  $('#ad-ok').disabled = false
+  renderRecent()
+  updateQueueChip()
+  modalAdd.classList.add('open')
+  queryFree()
+  $('#ad-ok').focus()
+}
+
+function setPreviewData (pd) {
+  ad.pd = pd
+  $('#ad-name').textContent = pd.name || ''
+  $('#ad-date').textContent = pd.created ? new Date(pd.created).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+  $('#ad-comment').textContent = (pd.comment || '').trim() || '—'
+  if (pd.hasMeta && pd.files?.length) {
+    const t = buildTree(pd.files)
+    ad.nodes = t.nodes
+    ad.root = t.root
+    ad.sel = new Set(pd.files.map((_, i) => i))
+    ad.open = new Set(pd.files.length <= 300 ? t.nodes.filter(n => n.dir).map(n => n.id) : t.root.kids.map(k => k.id))
+  } else {
+    ad.nodes = []; ad.root = null; ad.sel = new Set(); ad.open = new Set()
+  }
+  renderTree()
+}
+
+function selectedBytes () {
+  if (!ad?.pd.files) return 0
+  let sum = 0
+  ad.sel.forEach(i => { sum += ad.pd.files[i].length })
+  return sum
+}
+
+function renderTree () {
+  const box = $('#ad-tree')
+  const pd = ad.pd
+  if (!ad.root) {
+    box.innerHTML = '<div class="ad-wait">Получаем список файлов…<br>Можно добавить сразу: тогда загрузится всё содержимое.</div>'
+    $('#ad-size').textContent = pd.size ? fmtSize(pd.size) : '—'
+    $('#ad-count').textContent = ''
+    $('#ad-all').disabled = $('#ad-none').disabled = true
+    updateFree()
+    return
+  }
+  $('#ad-all').disabled = $('#ad-none').disabled = false
+  const rows = []
+  const walk = (node) => {
+    for (const k of node.kids) {
+      const total = k.files.length
+      let on = 0
+      for (const i of k.files) if (ad.sel.has(i)) on++
+      const state = on === 0 ? 0 : on === total ? 2 : 1
+      const size = k.dir ? k.files.reduce((a, i) => a + pd.files[i].length, 0) : k.len
+      const open = ad.open.has(k.id)
+      rows.push(
+        `<div class="ad-row${k.dir ? ' dir' : ''}" data-n="${k.id}" style="padding-left:${6 + k.depth * 20}px">` +
+        `<span class="arrow${k.dir ? (open ? ' open' : '') : ' none'}" data-arrow><svg class="ic"><use href="#i-play"/></svg></span>` +
+        `<input type="checkbox" data-n="${k.id}" data-state="${state}"${state === 2 ? ' checked' : ''}>` +
+        `<svg class="ic"><use href="#${k.dir ? 'i-folder' : 'i-file'}"/></svg>` +
+        `<span class="nm" title="${escHtml(k.name)}">${escHtml(k.name)}</span><span class="sz">${fmtSize(size)}</span></div>`
+      )
+      if (k.dir && open) walk(k)
+    }
+  }
+  walk(ad.root)
+  const keep = box.scrollTop
+  box.innerHTML = rows.join('')
+  box.scrollTop = keep
+  $$('input[data-state="1"]', box).forEach(el => { el.indeterminate = true })
+  const sel = selectedBytes()
+  $('#ad-size').textContent = ad.sel.size === pd.files.length ? fmtSize(pd.size) : `${fmtSize(sel)} (из ${fmtSize(pd.size)})`
+  $('#ad-count').textContent = `Файлов: ${ad.sel.size} из ${pd.files.length}`
+  updateFree()
+}
+
+function escHtml (v) {
+  return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+function updateFree () {
+  const el = $('#ad-free')
+  if (!ad) return
+  if (ad.free == null) { el.textContent = ''; el.classList.remove('bad'); return }
+  const need = ad.root ? selectedBytes() : ad.pd.size
+  if (need > ad.free) {
+    el.textContent = `Не хватает места: нужно ${fmtSize(need)}, свободно ${fmtSize(ad.free)}`
+    el.classList.add('bad')
+  } else {
+    el.textContent = `Свободно на диске: ${fmtSize(ad.free)}`
+    el.classList.remove('bad')
+  }
+}
+
+function queryFree () {
+  clearTimeout(freeTimer)
+  freeTimer = setTimeout(async () => {
+    if (!ad) return
+    const mine = ad
+    let free = null
+    if (api) { try { free = await api.dialog.diskFree($('#ad-path').value.trim()) } catch {} } else free = 91.8 * GB
+    if (ad === mine) { ad.free = free; updateFree() }
+  }, 200)
+}
+
+function renderRecent () {
+  const cur = $('#ad-path').value.trim()
+  const list = (store.get('recentPaths', []) || []).filter(p => typeof p === 'string' && p !== cur).slice(0, 4)
+  $('#ad-recent').innerHTML = list.map(p => `<button type="button" data-p="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join('')
+}
+
+function closePreview () {
+  modalAdd.classList.remove('open')
+  ad = null
+  const next = addQueue.shift()
+  if (next) openPreview(next)
+}
+
+async function cancelPreview () {
+  if (!ad) return
+  const id = ad.pd.id
+  if (api) api.torrents.cancel(id)
+  closePreview()
+}
+
+async function confirmPreview () {
+  if (!ad) return
+  const mine = ad
+  const pd = ad.pd
+  const folder = $('#ad-path').value.trim()
+  if (!folder) { toast('Укажите папку для загрузки'); return }
+  const selected = ad.root ? [...ad.sel].sort((a, b) => a - b) : null
+  if (selected && !selected.length) { toast('Выберите хотя бы один файл'); return }
+  const opts = { path: folder, selected, start: $('#ad-start').checked, top: $('#ad-top').checked }
+  $('#ad-ok').disabled = true
+  let r
+  if (api) r = await api.torrents.confirm(pd.id, opts)
+  else { const d = demo.add(pd.name); r = { ok: true, id: d?.id, name: pd.name } }
+  if (ad !== mine) return
+  $('#ad-ok').disabled = false
+  if (!r.ok) {
+    toast(r.error || 'Не удалось добавить торрент')
+    if (/устарело/.test(r.error || '')) closePreview()
+    return
+  }
+  if ($('#ad-never').checked) { const t = $('[data-k="addDialog"]'); if (t?.classList.contains('on')) t.click() }
+  const recent = [folder, ...(store.get('recentPaths', []) || []).filter(p => p !== folder)].slice(0, 8)
+  if (api) store.cache.recentPaths = recent
+  else store.set('recentPaths', recent)
+  closePreview()
+  reportAdd(r)
+}
+
+$('#ad-ok').addEventListener('click', confirmPreview)
+$('#ad-cancel').addEventListener('click', cancelPreview)
+modalAdd.addEventListener('click', e => { if (e.target === modalAdd) cancelPreview() })
+$('#ad-browse').addEventListener('click', async () => {
+  if (!api) { toast('Выбор папки доступен в приложении'); return }
+  const dir = await api.dialog.folder()
+  if (dir && ad) { $('#ad-path').value = dir; renderRecent(); queryFree() }
+})
+$('#ad-path').addEventListener('input', () => { renderRecent(); queryFree() })
+$('#ad-path').addEventListener('keydown', e => { if (e.key === 'Enter') confirmPreview() })
+$('#ad-recent').addEventListener('click', e => {
+  const b = e.target.closest('button[data-p]')
+  if (b) { $('#ad-path').value = b.dataset.p; renderRecent(); queryFree() }
+})
+$('#ad-all').addEventListener('click', () => { if (ad?.root) { ad.sel = new Set(ad.pd.files.map((_, i) => i)); renderTree() } })
+$('#ad-none').addEventListener('click', () => { if (ad?.root) { ad.sel = new Set(); renderTree() } })
+const adTree = $('#ad-tree')
+adTree.addEventListener('change', e => {
+  const el = e.target.closest('input[data-n]')
+  if (!el || !ad?.root) return
+  const node = ad.nodes[Number(el.dataset.n)]
+  if (!node) return
+  for (const i of node.files) { if (el.checked) ad.sel.add(i); else ad.sel.delete(i) }
+  renderTree()
+})
+adTree.addEventListener('click', e => {
+  if (e.target.closest('input')) return
+  const row = e.target.closest('.ad-row')
+  if (!row || !ad?.root) return
+  const node = ad.nodes[Number(row.dataset.n)]
+  if (!node?.dir) return
+  if (ad.open.has(node.id)) ad.open.delete(node.id); else ad.open.add(node.id)
+  renderTree()
+})
+
+if (api) {
+  api.on.addOpen(enqueueAdd)
+  api.on.addMeta(meta => {
+    if (ad?.pd.id === meta.id) { setPreviewData(meta); updateFree() }
+    const q = addQueue.findIndex(x => x.id === meta.id)
+    if (q >= 0) addQueue[q] = meta
+  })
+}
 
 // перетаскивание файлов и ссылок на окно
 const dropzone = $('#dropzone')
@@ -398,9 +668,9 @@ document.addEventListener('paste', e => {
 })
 // клавиатура
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeAdd(); modalDel.classList.remove('open') }
+  if (e.key === 'Escape') { if (ad) cancelPreview(); else closeAdd(); modalDel.classList.remove('open') }
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
-  const modalOpen = modal.classList.contains('open') || modalDel.classList.contains('open')
+  const modalOpen = modal.classList.contains('open') || modalDel.classList.contains('open') || !!ad
   if (e.key === 'Delete' && !typing && !modalOpen && $('#view-torrents').classList.contains('active') && selected != null) askRemove(selected)
 })
 
@@ -418,6 +688,7 @@ function updateDetails () {
     $('#d-pct').textContent = ''
     $('#d-bar').style.width = '0%'
     ;['#d-down', '#d-up', '#d-eta', '#d-vol', '#d-peers'].forEach(s => { $(s).textContent = '—' })
+    refreshTab(true)
     return
   }
   $('#d-name').textContent = t.name
@@ -430,10 +701,178 @@ function updateDetails () {
   $('#d-vol').textContent = t.size ? fmtSize(t.size * t.progress / 100) + ' / ' + fmtSize(t.size) : '—'
   $('#d-peers').textContent = t.total ? t.peers + ' / ' + t.total : t.peers + (api ? ' подключено' : '')
   $('#d-eta').textContent = fmtEta(t)
+  refreshTab(false)
 }
 
-const cv = $('#chart')
-function drawChart () {
+/* ---------- вкладки нижней панели ---------- */
+let dtab = 'main'
+let dData = null
+let dFetchedAt = 0
+let dBusy = false
+const DATA_TABS = new Set(['files', 'info', 'peers', 'trackers'])
+
+function fmtDur (ms) {
+  const m = Math.floor(ms / 60000)
+  if (m < 1) return 'меньше минуты'
+  const d = Math.floor(m / 1440)
+  const h = Math.floor((m % 1440) / 60)
+  if (d) return `${d} д ${h} ч`
+  if (h) return `${h} ч ${m % 60} мин`
+  return `${m} мин`
+}
+const fmtDateTime = ms => (ms ? new Date(ms).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'medium' }) : '—')
+const fmtAgo = ms => {
+  if (!ms) return '—'
+  const s = Math.round((Date.now() - ms) / 1000)
+  if (s < 60) return s + ' с назад'
+  if (s < 3600) return Math.floor(s / 60) + ' мин назад'
+  return Math.floor(s / 3600) + ' ч назад'
+}
+const dEmpty = txt => `<div class="dempty">${escHtml(txt)}</div>`
+const dRow = (cols, cells, head) => `<div class="dt${head ? ' h' : ''}" style="grid-template-columns:${cols}">${cells.join('')}</div>`
+const dCell = (v, cls = '') => `<span class="c ${cls}" title="${escHtml(String(v).replace(/<[^>]*>/g, ''))}">${v}</span>`
+
+function renderDataPane () {
+  const box = $('#dp-' + dtab)
+  if (!box) return
+  if (selected == null) { box.innerHTML = dEmpty('Ничего не выбрано'); return }
+  if (!dData || String(dData.id) !== String(selected)) { box.innerHTML = dEmpty('Загрузка…'); return }
+  const d = dData
+  if (dtab === 'files') {
+    if (!d.files.length) { box.innerHTML = dEmpty('Список файлов появится после получения метаданных'); return }
+    const cols = 'minmax(0,1fr) 96px 150px 100px'
+    const rows = [dRow(cols, ['<span class="c">Имя</span>', '<span class="c r">Размер</span>', '<span class="c">Готово</span>', '<span class="c">Статус</span>'], true)]
+    d.files.slice(0, 500).forEach(f => {
+      const pct = f.length ? Math.min(100, f.done / f.length * 100) : 100
+      rows.push(dRow(cols, [
+        dCell(escHtml(f.path), f.selected ? '' : 'dim'),
+        dCell(fmtSize(f.length), 'r'),
+        f.selected ? `<span class="c"><div class="minibar"><i style="width:${pct}%"></i></div></span>` : '<span class="c dim">—</span>',
+        dCell(f.selected ? pct.toFixed(1) + '%' : 'Пропущен', f.selected ? '' : 'dim')
+      ]))
+    })
+    if (d.files.length > 500) rows.push(`<div class="dt"><span class="c dim">… и ещё ${d.files.length - 500} файлов</span></div>`)
+    box.innerHTML = rows.join('')
+  } else if (dtab === 'peers') {
+    if (!d.peers.length) { box.innerHTML = dEmpty('Нет подключённых пиров'); return }
+    const cols = 'minmax(120px,1.2fr) minmax(100px,1fr) 64px 60px 100px 100px 100px 100px'
+    const rows = [dRow(cols, ['IP', 'Клиент', 'Флаги', '<span class="r">%</span>', '<span class="r">Загрузка</span>', '<span class="r">Отдача</span>', '<span class="r">Загружено</span>', '<span class="r">Отдано</span>'].map(x => x.startsWith('<') ? `<span class="c">${x}</span>` : `<span class="c">${x}</span>`), true)]
+    d.peers.forEach(p => rows.push(dRow(cols, [
+      dCell(escHtml(p.ip)), dCell(escHtml(p.client)), dCell(escHtml(p.flags)),
+      dCell(p.progress.toFixed(0) + '%', 'r'), dCell(p.down ? fmtSpeed(p.down) : '', 'r'), dCell(p.up ? fmtSpeed(p.up) : '', 'r'),
+      dCell(p.downloaded ? fmtSize(p.downloaded) : '', 'r'), dCell(p.uploaded ? fmtSize(p.uploaded) : '', 'r')
+    ])))
+    box.innerHTML = rows.join('')
+  } else if (dtab === 'trackers') {
+    const cols = 'minmax(0,2fr) 130px 130px 70px 70px'
+    const rows = [dRow(cols, ['Имя', 'Состояние', 'Обновлено', '<span class="r">Сиды</span>', '<span class="r">Пиры</span>'].map(x => `<span class="c">${x}</span>`), true)]
+    d.trackers.forEach(tr => rows.push(dRow(cols, [
+      dCell(escHtml(tr.name)), dCell(escHtml(tr.state)), dCell(tr.at ? fmtAgo(tr.at) : ''),
+      dCell(tr.seeds ?? '', 'r'), dCell(tr.peers ?? '', 'r')
+    ])))
+    box.innerHTML = rows.join('')
+  } else if (dtab === 'info') {
+    const i = d.info
+    const kv = (k, v, cls = '') => `<div class="kv ${cls}"><b>${k}</b><span title="${escHtml(v)}">${escHtml(v)}</span></div>`
+    const eta = i.eta != null ? fmtEta({ state: 'downloading', eta: i.eta, down: 1, size: 0, progress: 0 }) : '∞'
+    box.innerHTML = `<div class="dinfo">
+      <div class="pbar"><span>Загружено:</span><canvas id="pc"></canvas><span>${i.progress.toFixed(1)}%</span></div>
+      <div class="pbar"><span>Доступно:</span><div class="av"><i style="width:${Math.min(100, (d.avail || 0) * 100)}%"></i></div><span>${d.avail != null ? d.avail.toFixed(3) : '—'}</span></div>
+      <div class="dsec">Параметры передачи</div>
+      <div class="dgrid">
+        ${kv('Прошло:', fmtDur(i.elapsed))}${kv('Осталось:', i.state === 'downloading' ? eta : '∞')}${kv('Сидов:', 'подключено ' + i.seedsConnected)}
+        ${kv('Загружено:', fmtSize(i.downloaded) === '—' ? '0 Б' : fmtSize(i.downloaded))}${kv('Отдано:', fmtSize(i.uploaded) === '—' ? '0 Б' : fmtSize(i.uploaded))}${kv('Пиры:', 'подключено ' + i.peersConnected)}
+        ${kv('Приём:', fmtSpeed(i.down))}${kv('Отдача:', fmtSpeed(i.up))}${kv('Соотношение:', i.ratio.toFixed(3))}
+        ${kv('Лимит приёма:', i.limDl ? fmtSpeed(i.limDl) : '∞')}${kv('Лимит отдачи:', i.limUl ? fmtSpeed(i.limUl) : '∞')}${kv('Состояние:', CHIP_TEXT[i.state] || i.state)}
+      </div>
+      <div class="dsec">Общие</div>
+      <div class="dgrid two">
+        ${kv('Расположение:', i.path, 'wide')}
+        ${kv('Общий объём:', i.size ? (i.selSize && i.selSize !== i.size ? `${fmtSize(i.selSize)} (из ${fmtSize(i.size)})` : fmtSize(i.size)) : '—')}
+        ${kv('Частей:', i.pieceCount ? `${i.pieceCount} × ${fmtSize(i.pieceLength)}` : '—')}
+        ${kv('Создан:', fmtDateTime(i.created))}${kv('Создано в:', i.createdBy || '—')}
+        ${kv('Добавлен:', fmtDateTime(i.addedAt))}${kv('Завершён:', fmtDateTime(i.doneAt))}
+        ${kv('Хеш:', i.hash, 'wide')}
+        ${kv('Описание:', i.comment || '—', 'wide')}
+      </div></div>`
+    drawPieces(d.pieces)
+  }
+}
+
+function drawPieces (cells) {
+  const c = $('#pc')
+  if (!c) return
+  const dpr = window.devicePixelRatio || 1
+  const w = c.clientWidth
+  const h = c.clientHeight
+  if (!w || !h) return
+  c.width = w * dpr; c.height = h * dpr
+  const ctx = c.getContext('2d')
+  ctx.scale(dpr, dpr)
+  if (!cells?.length) return
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7c5cff'
+  const cw = w / cells.length
+  cells.forEach((v, i) => {
+    if (v <= 0) return
+    ctx.globalAlpha = 0.35 + 0.65 * v
+    ctx.fillRect(Math.floor(i * cw), 0, Math.ceil(cw) + 0.5, h)
+  })
+  ctx.globalAlpha = 1
+}
+
+function demoDetails (t) {
+  const files = demoPrepare(t.name).pending.files.map(f => ({ ...f, done: Math.round(f.length * t.progress / 100), selected: !/Extras/.test(f.path) }))
+  const pieces = Array.from({ length: 120 }, (_, i) => Math.max(0, Math.min(1, t.progress / 100 * 1.4 - i / 120 * 0.4 * (1 - t.progress / 100) * 2.5)))
+  return {
+    id: t.id, files, pieces, avail: 1.426,
+    peers: Array.from({ length: 6 }, (_, i) => ({ ip: `85.12.${30 + i}.${10 + i * 7}:${51000 + i * 313}`, client: ['qBittorrent 5.3.1', 'µTorrent 3.6.0', 'Transmission 4.0.6', 'Deluge 2.1.1'][i % 4], flags: ['DU', 'D', 'UI', 'dU', 'DUI', 'u'][i], progress: 100 - i * 14, down: i < 3 ? (400 + i * 130) * KB : 0, up: i % 2 ? 40 * KB : 0, downloaded: (120 - i * 15) * MB, uploaded: i * 4 * MB })),
+    trackers: [
+      { name: '[DHT]', state: 'работает', seeds: null, peers: null, at: null },
+      { name: '[Обмен пирами]', state: 'работает', seeds: null, peers: 6, at: null },
+      { name: 'udp://tracker.opentrackr.org:1337/announce', state: 'работает', seeds: 518, peers: 24, at: Date.now() - 23 * 60000 },
+      { name: 'http://tracker.dler.org:6969/announce', state: 'работает', seeds: 208, peers: 26, at: Date.now() - 18 * 60000 },
+      { name: 'udp://open.stealth.si:80/announce', state: 'соединение…', seeds: null, peers: null, at: null }
+    ],
+    info: {
+      state: t.state, progress: t.progress, elapsed: 9.2 * 3600000, downloaded: t.size * t.progress / 100, uploaded: t.size * 0.12, down: t.down, up: t.up,
+      limDl: 0, limUl: 512 * KB, eta: null, ratio: 0.12, peersConnected: 6, seedsConnected: 2, path: S.path || 'C:\\Users\\User\\Downloads',
+      size: t.size, selSize: t.size, pieceCount: 120, pieceLength: 32 * MB, created: Date.now() - 5 * 86400000, createdBy: 'qBittorrent v5.3.1',
+      addedAt: Date.now() - 9.2 * 3600000, doneAt: t.progress >= 100 ? Date.now() - 3600000 : null, hash: 'C563592409975F839E31C7A2ACD36BC935903DB0', comment: ''
+    }
+  }
+}
+
+async function fetchDetails () {
+  if (!DATA_TABS.has(dtab) || selected == null || dBusy) return
+  dBusy = true
+  const id = selected
+  try {
+    const d = api ? await api.torrents.details(id) : demoDetails(byId(id))
+    if (String(selected) === String(id)) { dData = d; dFetchedAt = Date.now() }
+  } catch {} finally { dBusy = false }
+  if (DATA_TABS.has(dtab)) renderDataPane()
+}
+
+function refreshTab (force) {
+  if (!DATA_TABS.has(dtab)) return
+  if (dData && String(dData.id) !== String(selected)) { dData = null; force = true }
+  if (force) renderDataPane()
+  if (force || Date.now() - dFetchedAt > 1400) fetchDetails()
+}
+
+function setTab (name) {
+  dtab = name
+  $$('#dtabs button').forEach(b => b.classList.toggle('on', b.dataset.dt === name))
+  $$('#details .dpane').forEach(p => p.classList.toggle('on', p.dataset.pane === name))
+  dFetchedAt = 0
+  refreshTab(true)
+  requestAnimationFrame(drawChart)
+}
+$('#dtabs').addEventListener('click', e => { const b = e.target.closest('button[data-dt]'); if (b) setTab(b.dataset.dt) })
+
+const charts = [$('#chart'), $('#chart2')]
+function drawChart () { charts.forEach(drawOne) }
+function drawOne (cv) {
   if (!cv.offsetParent) return
   const dpr = window.devicePixelRatio || 1
   const w = cv.clientWidth
@@ -508,7 +947,7 @@ function onUpdate (list) {
 // Какие настройки уже работают. Остальные помечаются «Скоро».
 const LIVE_KEYS = new Set([
   'path', 'limDlOn', 'limDl', 'limUlOn', 'limUl', 'maxDl', 'maxSeed', 'copyOn', 'copyPath',
-  'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
+  'addDialog', 'autoUpdate', 'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
   'seedTimeOn', 'seedTime', 'limitAction',
   'port', 'randPort', 'upnp', 'utp', 'connPer', 'slots', 'trkOn', 'trackers',
   'theme', 'scale', 'compact', 'anim', 'details', 'zebra', 'col_size', 'col_speed', 'col_eta', 'units',
@@ -518,7 +957,7 @@ const LIVE_KEYS = new Set([
   'dht', 'pex', 'lsd', 'enc', 'blOn', 'blPath', 'blUrl',
   'autostart', 'noSleep'
 ])
-const LIVE_ACTS = new Set(['pick', 'rand-port', 'beep', 'clear-history', 'clear-done', 'assoc-magnet', 'open-data', 'export', 'import', 'reset'])
+const LIVE_ACTS = new Set(['pick', 'rand-port', 'beep', 'clear-history', 'clear-done', 'assoc-magnet', 'check-update', 'open-data', 'export', 'import', 'reset'])
 // В демо-режиме (без Electron) часть настроек не влияет ни на что
 const ELECTRON_ONLY = new Set(['pick', 'assoc-magnet', 'open-data'])
 
@@ -683,6 +1122,13 @@ cards.addEventListener('click', async e => {
       break
     }
     case 'assoc-magnet': toast((await api.app.assocMagnet()) ? 'manytorrent назначен для magnet-ссылок' : 'Не удалось назначить приложение'); break
+    case 'check-update': {
+      if (!api) { toast('Проверка обновлений доступна в приложении'); break }
+      const st = await api.app.checkUpdate()
+      if (st.state === 'dev') toast('Обновления работают только в установленной программе')
+      else if (st.state === 'none') toast('У вас последняя версия')
+      break
+    }
     case 'open-data': api.app.openData(); break
     case 'export': {
       try {
@@ -773,6 +1219,29 @@ $('#w-max').addEventListener('click', () => api?.toggleMaximize())
 $('#w-close').addEventListener('click', () => api?.close())
 
 let toastTimer
+let lastUpd = ''
+function showUpdate (st) {
+  if (!st) return
+  const btn = $('#upd')
+  const label = $('#upd-state')
+  const text = {
+    checking: 'проверяю…', none: 'актуальна', idle: '', dev: '',
+    downloading: `загружается ${st.version || ''} ${st.percent ?? 0}%`,
+    ready: `готова версия ${st.version}`,
+    error: 'не удалось проверить'
+  }[st.state] ?? ''
+  if (label) label.textContent = text ? '· ' + text : ''
+  btn.hidden = st.state !== 'ready'
+  if (st.state === 'ready') $('#upd-txt').textContent = 'Обновить до ' + st.version
+  const key = st.state + (st.version || '')
+  if (key !== lastUpd) {
+    lastUpd = key
+    if (st.state === 'ready') toast(`Версия ${st.version} скачана. Она установится при выходе или по кнопке слева внизу`)
+    else if (st.state === 'error' && /./.test(st.message || '')) toast('Обновление: ' + st.message)
+  }
+}
+$('#upd').addEventListener('click', () => { if (api) api.app.installUpdate() })
+
 function toast (msg) {
   const t = $('#toast')
   t.textContent = msg
@@ -854,6 +1323,7 @@ async function boot () {
     platform = info.platform
     $('#ver').textContent = 'v' + info.version
     $('#ver2').textContent = 'v' + info.version
+    const uv = $('#upd-ver'); if (uv) uv.textContent = 'v' + info.version
   }
   const folderDefaults = fillDefaultFolders(platform)
   const unknownKeys = $$('[data-k]').map(el => el.dataset.k).filter(k => !(k in store.cache))
@@ -875,6 +1345,9 @@ async function boot () {
     api.on.update(onUpdate)
     api.on.toast(toast)
     api.on.beep(beep)
+    api.on.updateStatus(showUpdate)
+    api.app.updateStatus().then(showUpdate)
+    api.app.ready()
   } else {
     demo.init()
   }

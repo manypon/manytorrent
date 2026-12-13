@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import WebTorrent from 'webtorrent'
 import parseTorrent from 'parse-torrent'
@@ -33,6 +34,7 @@ export class Engine extends EventEmitter {
     this.tickMs = tickMs
     this.extraClientOpts = clientOpts
     this.recs = new Map()
+    this.pending = new Map()
     this.client = null
     this._rebuilding = null
     this._portOverride = null
@@ -61,6 +63,7 @@ export class Engine extends EventEmitter {
     this._timers = []
     clearTimeout(this._saveTimer)
     for (const rec of this.recs.values()) { this._accumulate(rec); rec.t = null }
+    for (const pd of this.pending.values()) pd.t = null
     this._saveNow()
     const client = this.client
     this.client = null
@@ -80,7 +83,7 @@ export class Engine extends EventEmitter {
       utPex: s.pex !== false,
       natUpnp: s.upnp !== false,
       natPmp: s.upnp !== false,
-      utp: s.utp !== false,
+      utp: s.utp === true,
       maxConns: Math.max(5, num(s.connPer, 55)),
       secure: SECURE[s.enc] ?? 1,
       downloadLimit: s.limDlOn && dl > 0 ? Math.round(dl * 1024) : -1,
@@ -123,6 +126,7 @@ export class Engine extends EventEmitter {
     this._rebuilding = (async () => {
       const old = this.client
       for (const rec of this.recs.values()) { this._accumulate(rec); rec.t = null }
+      for (const pd of this.pending.values()) pd.t = null
       this.client = null
       if (old && !old.destroyed) await new Promise(resolve => old.destroy(() => resolve()))
       if (!this.destroyed) await this._createClient()
@@ -156,17 +160,43 @@ export class Engine extends EventEmitter {
 
   /* ---------- добавление ---------- */
 
+  /** Прямое добавление без окна выбора (путь и файлы по умолчанию) */
   async addMagnet (uri, opts = {}) {
-    let parsed
-    try {
-      parsed = await parseTorrent(String(uri).trim())
-    } catch {
-      return { ok: false, error: 'Некорректная magnet-ссылка' }
-    }
-    return this._addParsed(parsed, { magnet: String(uri).trim(), ...opts })
+    const pd = await this.prepareMagnet(uri, { wait: false })
+    if (!pd.ok || pd.duplicate) return pd
+    return this.confirm(pd.id, { selected: null, ...opts })
   }
 
   async addTorrentFile (data, opts = {}) {
+    const pd = await this.prepareFile(data)
+    if (!pd.ok || pd.duplicate) return pd
+    return this.confirm(pd.id, { selected: null, ...opts })
+  }
+
+  /* ---------- предпросмотр перед добавлением ---------- */
+
+  _pubPending (pd) {
+    return {
+      ok: true,
+      id: pd.id,
+      name: pd.name,
+      size: pd.size,
+      files: pd.files,
+      created: pd.created,
+      comment: pd.comment,
+      hasMeta: !!pd.files
+    }
+  }
+
+  _fillPending (pd, parsed) {
+    pd.name = parsed.name || pd.name
+    pd.size = parsed.length || 0
+    pd.files = (parsed.files || []).map(f => ({ path: f.path, length: f.length }))
+    pd.created = parsed.created ? new Date(parsed.created).getTime() : null
+    pd.comment = typeof parsed.comment === 'string' ? parsed.comment : ''
+  }
+
+  async prepareFile (data, { sourcePath = null } = {}) {
     const file = Buffer.from(data)
     let parsed
     try {
@@ -175,40 +205,145 @@ export class Engine extends EventEmitter {
       return { ok: false, error: 'Некорректный .torrent файл' }
     }
     if (!parsed?.infoHash || !parsed.info) return { ok: false, error: 'Некорректный .torrent файл' }
-    return this._addParsed(parsed, { file, ...opts })
+    const id = parsed.infoHash
+    if (this.recs.has(id)) return { ok: true, duplicate: true, id, name: this.recs.get(id).name }
+    await this._dropPending(id)
+    const pd = { id, name: id, size: 0, files: null, magnet: null, torrentFile: file, sourcePath, ts: Date.now(), t: null }
+    this._fillPending(pd, parsed)
+    this.pending.set(id, pd)
+    return this._pubPending(pd)
   }
 
-  async _addParsed (parsed, { magnet = null, file = null, paused } = {}) {
+  /**
+   * Magnet: сразу возвращает имя; список файлов приходит событием 'pending-meta',
+   * когда удастся получить метаданные.
+   */
+  async prepareMagnet (uri, { wait = true } = {}) {
+    const magnet = String(uri).trim()
+    let parsed
+    try {
+      parsed = await parseTorrent(magnet)
+    } catch {
+      return { ok: false, error: 'Некорректная magnet-ссылка' }
+    }
     const id = parsed.infoHash
     if (!id) return { ok: false, error: 'Не удалось определить хеш торрента' }
     if (this.recs.has(id)) return { ok: true, duplicate: true, id, name: this.recs.get(id).name }
+    await this._dropPending(id)
+    const pd = { id, name: parsed.name || id, size: 0, files: null, magnet, torrentFile: null, sourcePath: null, peers: parsed.peerAddresses || [], ts: Date.now(), t: null }
+    this.pending.set(id, pd)
+    pd.wantMeta = wait
+    if (wait && this.client && !this.client.destroyed && !this._rebuilding) this._fetchMeta(pd)
+    return this._pubPending(pd)
+  }
+
+  _fetchMeta (pd) {
+    pd.lastTry = Date.now()
     const s = this.getSettings()
+    const opts = { path: path.join(os.tmpdir(), 'manytorrent-preview'), deselect: true }
+    if (s.trkOn) {
+      const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?|wss?):\/\//i.test(u))
+      if (list.length) opts.announce = list
+    }
+    let t
+    try {
+      t = this.client.add(pd.magnet, opts)
+    } catch {
+      return
+    }
+    pd.t = t
+    t.on('error', () => { if (pd.t === t) pd.t = null })
+    t.on('metadata', async () => {
+      if (pd.t !== t || !this.pending.has(pd.id)) return
+      try {
+        pd.torrentFile = Buffer.from(t.torrentFile)
+        this._fillPending(pd, await parseTorrent(pd.torrentFile))
+      } catch { return }
+      await this._dropTemp(pd)
+      if (this.pending.get(pd.id) === pd) this.emit('pending-meta', this._pubPending(pd))
+    })
+  }
+
+  async _dropTemp (pd) {
+    const t = pd.t
+    pd.t = null
+    const client = this.client
+    if (!t || !client || client.destroyed) return
+    await new Promise(resolve => {
+      try { client.remove(t, { destroyStore: true }, () => resolve()).catch(() => resolve()) } catch { resolve() }
+    })
+  }
+
+  async _dropPending (id) {
+    const pd = this.pending.get(id)
+    if (!pd) return
+    this.pending.delete(id)
+    await this._dropTemp(pd)
+  }
+
+  async cancelPending (id) {
+    const pd = this.pending.get(id)
+    await this._dropPending(id)
+    return !!pd
+  }
+
+  /** Подтвердить добавление. selected: номера файлов или null (все). */
+  async confirm (id, { path: folder, selected = null, start, top = false, paused } = {}) {
+    const pd = this.pending.get(id)
+    if (!pd) return { ok: false, error: 'Окно добавления устарело, добавьте торрент заново' }
+    if (this.recs.has(id)) {
+      await this._dropPending(id)
+      return { ok: true, duplicate: true, id, name: this.recs.get(id).name }
+    }
+    const s = this.getSettings()
+    const dir = String(folder || '').trim() || s.path
+    if (!dir) return { ok: false, error: 'Не выбрана папка для загрузки' }
+    try {
+      await fsp.mkdir(dir, { recursive: true })
+    } catch (err) {
+      return { ok: false, error: `Не удалось создать папку: ${err.code || err.message}` }
+    }
+    let skip = null
+    let size = pd.size
+    if (pd.files && Array.isArray(selected)) {
+      const keep = new Set(selected.filter(i => Number.isInteger(i) && i >= 0 && i < pd.files.length))
+      if (keep.size === 0) return { ok: false, error: 'Выберите хотя бы один файл' }
+      if (keep.size < pd.files.length) {
+        skip = pd.files.map((_, i) => i).filter(i => !keep.has(i))
+        size = pd.files.reduce((sum, f, i) => sum + (keep.has(i) ? f.length : 0), 0)
+      }
+    }
+    this.pending.delete(id)
+    await this._dropTemp(pd)
     const rec = {
       id,
-      name: parsed.name || id,
-      magnet: file ? null : magnet,
-      torrentFile: file,
-      path: s.path,
-      userPaused: paused ?? (s.autoStart === false),
+      name: pd.name,
+      magnet: pd.torrentFile ? null : pd.magnet,
+      torrentFile: pd.torrentFile,
+      path: dir,
+      userPaused: paused ?? (start === undefined ? s.autoStart === false : !start),
       stopped: false,
       error: null,
       addedAt: Date.now(),
       doneAt: null,
       seedMs: 0,
       progress: 0,
-      size: parsed.length || 0,
+      size,
+      skip,
+      top: !!top,
       uploadedBase: 0,
       downloadedBase: 0,
       t: null,
       op: Promise.resolve()
     }
+    if (pd.peers?.length) rec.extraPeers = [...pd.peers]
     this.recs.set(id, rec)
-    if (file) this._copyTorrentFile(rec)
+    if (rec.torrentFile) this._copyTorrentFile(rec)
     this._saveSoon()
     this.emit('added', this._pub(rec))
     this._schedule()
     this.emit('update', this.list())
-    return { ok: true, id, name: rec.name }
+    return { ok: true, id, name: rec.name, sourcePath: pd.sourcePath }
   }
 
   async _copyTorrentFile (rec) {
@@ -304,6 +439,141 @@ export class Engine extends EventEmitter {
     return rec._info
   }
 
+  /** Подробности для нижней панели: файлы, информация, пиры, трекеры, карта частей */
+  async details (id) {
+    const rec = this.recs.get(id)
+    if (!rec) return null
+    const t = rec.t
+    const s = this.getSettings()
+    let meta = null
+    if (rec.torrentFile) {
+      try { rec._meta ||= await parseTorrent(rec.torrentFile) } catch {}
+      meta = rec._meta || null
+    }
+    const live = t && t.ready
+    const skip = new Set(rec.skip || [])
+    const fileList = live
+      ? t.files.map((f, i) => ({ path: f.path, length: f.length, done: f.done ? f.length : Math.min(f.downloaded, f.length), selected: !skip.has(i) }))
+      : (meta?.files || []).map((f, i) => ({
+          path: f.path,
+          length: f.length,
+          done: rec.doneAt && !skip.has(i) ? f.length : 0,
+          selected: !skip.has(i)
+        }))
+    const pub = this._pub(rec)
+    const num0 = v => (Number.isFinite(v) ? v : 0)
+    const downloaded = rec.downloadedBase + (t?.downloaded || 0)
+    const uploaded = rec.uploadedBase + (t?.uploaded || 0)
+    const wires = t?.wires || []
+
+    // карта частей: до 240 ячеек, доля скачанного в каждой
+    let pieces = null
+    let avail = null
+    const total = live ? t.pieces.length : (meta?.pieces?.length || 0)
+    if (live && total) {
+      const cells = Math.min(240, total)
+      pieces = new Array(cells).fill(0)
+      const counts = new Array(cells).fill(0)
+      for (let i = 0; i < total; i++) {
+        const c = Math.min(cells - 1, Math.floor(i * cells / total))
+        counts[c]++
+        if (t.bitfield.get(i)) pieces[c]++
+      }
+      pieces = pieces.map((v, i) => (counts[i] ? v / counts[i] : 0))
+      let min = Infinity
+      const per = new Array(total)
+      for (let i = 0; i < total; i++) {
+        let c = t.bitfield.get(i) ? 1 : 0
+        for (const w of wires) if (w.peerPieces?.get(i)) c++
+        per[i] = c
+        if (c < min) min = c
+      }
+      avail = min + per.filter(c => c > min).length / total
+    }
+
+    const clientName = w => {
+      let id = ''
+      try { id = Buffer.from(String(w.peerId || ''), 'hex').toString('latin1') } catch {}
+      const m = id.match(/^-([A-Za-z]{2})(\d{4})-/)
+      if (!m) return id ? 'Неизвестный' : ''
+      const names = { qB: 'qBittorrent', UT: 'µTorrent', TR: 'Transmission', WW: 'WebTorrent', WD: 'WebTorrent', DE: 'Deluge', LT: 'libtorrent', lt: 'libtorrent', AZ: 'Vuze', BT: 'BitTorrent', KT: 'KTorrent', FD: 'Free Download Manager', BI: 'BiglyBT', LW: 'LimeWire', SD: 'Thunder' }
+      const v = m[2].replace(/^0+(?=\d)/, '').split('').join('.')
+      return `${names[m[1]] || m[1]} ${v}`
+    }
+    const peers = wires.map(w => {
+      let have = 0
+      for (let i = 0; i < total; i++) if (w.peerPieces?.get(i)) have++
+      let flags = ''
+      if (!w.peerChoking && w.amInterested) flags += 'D'
+      else if (w.amInterested) flags += 'd'
+      if (!w.amChoking && w.peerInterested) flags += 'U'
+      else if (w.peerInterested) flags += 'u'
+      if (String(w.type).includes('Incoming')) flags += 'I'
+      return {
+        ip: w.remoteAddress ? `${w.remoteAddress}:${w.remotePort}` : '',
+        client: clientName(w),
+        flags,
+        progress: total ? have / total * 100 : 0,
+        down: num0(w.downloadSpeed()),
+        up: num0(w.uploadSpeed()),
+        downloaded: w.downloaded || 0,
+        uploaded: w.uploaded || 0
+      }
+    })
+
+    const announce = new Set()
+    for (const u of (t?.announce || meta?.announce || [])) announce.add(String(u))
+    const live2 = t?.discovery?.tracker?._trackers?.map(x => x.announceUrl) || []
+    for (const u of live2) announce.add(String(u).replace(/\/$/, ''))
+    const trackers = [...announce].map(url => {
+      const r = rec.trk?.[url] || rec.trk?.[url.replace(/\/$/, '')]
+      return { name: url, state: !t ? 'остановлен' : r ? 'работает' : 'соединение…', seeds: r?.seeds ?? null, peers: r?.peers ?? null, at: r?.at || null }
+    })
+    const special = []
+    if (s.dht !== false) special.push({ name: '[DHT]', state: t ? 'работает' : 'остановлен', seeds: null, peers: null, at: null })
+    if (s.pex !== false) special.push({ name: '[Обмен пирами]', state: t ? 'работает' : 'остановлен', seeds: null, peers: t ? wires.length : null, at: null })
+    if (s.lsd !== false) special.push({ name: '[Поиск локальных пиров]', state: t ? 'работает' : 'остановлен', seeds: null, peers: null, at: null })
+
+    const limDl = s.limDlOn && num(s.limDl, 0) > 0 ? num(s.limDl, 0) * 1024 : 0
+    const limUl = s.limUlOn && num(s.limUl, 0) > 0 ? num(s.limUl, 0) * 1024 : 0
+    const selSize = fileList.reduce((a, f) => a + (f.selected ? f.length : 0), 0)
+    return {
+      id,
+      files: fileList,
+      pieces,
+      avail,
+      peers,
+      trackers: [...special, ...trackers],
+      info: {
+        state: pub.state,
+        progress: pub.progress,
+        elapsed: Date.now() - rec.addedAt,
+        downloaded,
+        uploaded,
+        down: pub.down,
+        up: pub.up,
+        limDl,
+        limUl,
+        eta: pub.eta,
+        ratio: pub.ratio,
+        peersConnected: wires.length,
+        seedsConnected: peers.filter(p => p.progress >= 99.9).length,
+        path: rec.path,
+        size: meta?.length || t?.length || 0,
+        selSize: selSize || pub.size,
+        pieceCount: total,
+        pieceLength: t?.pieceLength || meta?.pieceLength || 0,
+        created: meta?.created ? new Date(meta.created).getTime() : null,
+        createdBy: meta?.createdBy || '',
+        addedAt: rec.addedAt,
+        doneAt: rec.doneAt,
+        hash: id.toUpperCase(),
+        comment: typeof meta?.comment === 'string' ? meta.comment : '',
+        hasMeta: !!meta || !!live
+      }
+    }
+  }
+
   /** Подсказать торренту адрес пира (host:port). Запоминается и применяется после (пере)запуска. */
   addPeer (id, address) {
     const rec = this.recs.get(id)
@@ -340,7 +610,7 @@ export class Engine extends EventEmitter {
     const queueOn = s.queueOn !== false
     const maxDl = queueOn ? Math.max(1, num(s.maxDl, 5)) : Infinity
     const maxSeed = queueOn ? Math.max(1, num(s.maxSeed, 5)) : Infinity
-    const list = [...this.recs.values()].sort((a, b) => a.addedAt - b.addedAt)
+    const list = [...this.recs.values()].sort((a, b) => (b.top ? 1 : 0) - (a.top ? 1 : 0) || a.addedAt - b.addedAt)
     let dl = 0
     let seed = 0
     for (const rec of list) {
@@ -370,6 +640,7 @@ export class Engine extends EventEmitter {
       strategy: s.strategy === 'sequential' ? 'sequential' : 'rarest',
       uploads: Math.max(1, num(s.slots, 10))
     }
+    if (rec.skip?.length) opts.deselect = true
     if (s.trkOn) {
       const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?|wss?):\/\//i.test(u))
       if (list.length) opts.announce = list
@@ -386,7 +657,7 @@ export class Engine extends EventEmitter {
     t.on('metadata', () => {
       if (rec.t !== t) return
       rec.name = t.name || rec.name
-      rec.size = t.length || rec.size
+      rec.size = rec.skip ? this._selLength(rec, t) : (t.length || rec.size)
       if (!rec.torrentFile && t.torrentFile) {
         rec.torrentFile = Buffer.from(t.torrentFile)
         rec._info = null
@@ -394,6 +665,15 @@ export class Engine extends EventEmitter {
       }
       this._saveSoon()
     })
+    if (rec.skip?.length) {
+      const pick = () => {
+        if (rec.t !== t) return
+        const skip = new Set(rec.skip)
+        t.files.forEach((f, i) => { if (!skip.has(i)) f.select() })
+      }
+      if (t.files?.length) pick()
+      else t.once('metadata', pick)
+    }
     this._flushPeers(rec)
     t.on('done', () => {
       if (rec.t !== t) return
@@ -422,11 +702,46 @@ export class Engine extends EventEmitter {
     })
   }
 
+  /** Запоминаем ответы трекеров (сиды/пиры) для вкладки «Трекеры» */
+  _hookTrackers (rec, t) {
+    const tr = t.discovery?.tracker
+    if (!tr || tr === rec._trkHooked) return
+    rec._trkHooked = tr
+    rec.trk = {}
+    tr.on('update', data => {
+      if (!data?.announce) return
+      rec.trk[data.announce] = { seeds: data.complete ?? 0, peers: data.incomplete ?? 0, at: Date.now(), ok: true }
+    })
+  }
+
+  /** Размер выбранных файлов */
+  _selLength (rec, t) {
+    const skip = new Set(rec.skip || [])
+    return t.files.reduce((sum, f, i) => sum + (skip.has(i) ? 0 : f.length), 0)
+  }
+
+  /** Прогресс 0..1 с учётом снятых файлов */
+  _selProgress (rec, t) {
+    if (!rec.skip || !t.files?.length) return t.progress
+    const skip = new Set(rec.skip)
+    let got = 0
+    let all = 0
+    t.files.forEach((f, i) => { if (!skip.has(i)) { got += f.done ? f.length : Math.min(f.downloaded, f.length); all += f.length } })
+    return all ? got / all : 1
+  }
+
+  _selDone (rec, t) {
+    const skip = new Set(rec.skip || [])
+    return t.files.every((f, i) => skip.has(i) || f.done)
+  }
+
+  _prog (rec, t) { return rec.skip ? this._selProgress(rec, t) : t.progress }
+
   /** Запомнить прогресс и счётчики перед остановкой торрента */
   _accumulate (rec) {
     const t = rec.t
     if (!t) return
-    if (t.ready) rec.progress = rec.doneAt ? 1 : Math.max(0, Math.min(1, t.progress))
+    if (t.ready) rec.progress = rec.doneAt ? 1 : Math.max(0, Math.min(1, this._prog(rec, t)))
     rec.uploadedBase += t.uploaded || 0
     rec.downloadedBase += t.downloaded || 0
   }
@@ -467,8 +782,17 @@ export class Engine extends EventEmitter {
     for (const rec of this.recs.values()) {
       const t = rec.t
       if (!t) continue
-      if (t.ready && !rec.doneAt) rec.progress = Math.max(0, Math.min(1, t.progress))
-      if (!rec.doneAt || !t.done) continue
+      this._hookTrackers(rec, t)
+      if (t.ready && !rec.doneAt) rec.progress = Math.max(0, Math.min(1, this._prog(rec, t)))
+      if (rec.skip && t.ready && !rec.doneAt && t.files?.length && this._selDone(rec, t)) {
+        // у торрента с частичным выбором событие 'done' не наступает — завершаем сами
+        rec.doneAt = Date.now()
+        rec.progress = 1
+        changed = true
+        this.emit('done', this._pub(rec))
+        continue
+      }
+      if (!rec.doneAt || !(t.done || (rec.skip && t.ready))) continue
       rec.seedMs += elapsed
       if (s.keepSeed === false) { rec.stopped = true; changed = true; continue }
       const size = rec.size || t.length || 1
@@ -481,6 +805,12 @@ export class Engine extends EventEmitter {
         if (s.limitAction === 'remove') this.remove(rec.id)
         else rec.stopped = true
       }
+    }
+    for (const pd of [...this.pending.values()]) {
+      if (now - pd.ts > 10 * 60000) { this._dropPending(pd.id); continue }
+      // метаданные magnet: повторяем попытку, если клиент перезапускался или была ошибка
+      if (pd.magnet && !pd.files && !pd.t && pd.wantMeta && now - (pd.lastTry || 0) > 3000 &&
+          this.client && !this.client.destroyed && !this._rebuilding) this._fetchMeta(pd)
     }
     if (changed) { this._saveSoon(); this._schedule() }
     if (now - this._lastSave > 15000) this._saveNow()
@@ -501,8 +831,8 @@ export class Engine extends EventEmitter {
     const t = rec.t
     const state = this._state(rec)
     const live = t && t.ready
-    const size = (live && t.length) || rec.size || 0
-    const progress = rec.doneAt ? 1 : live ? t.progress : rec.progress
+    const size = (rec.skip ? rec.size : live && t.length) || rec.size || 0
+    const progress = rec.doneAt ? 1 : live ? this._prog(rec, t) : rec.progress
     const down = state === 'downloading' ? t.downloadSpeed : 0
     const up = t && (state === 'downloading' || state === 'seeding') ? t.uploadSpeed : 0
     let eta = null
@@ -559,6 +889,8 @@ export class Engine extends EventEmitter {
         seedMs: r.seedMs || 0,
         progress: r.progress || 0,
         size: r.size || 0,
+        skip: Array.isArray(r.skip) && r.skip.length ? r.skip : null,
+        top: !!r.top,
         uploadedBase: r.uploadedBase || 0,
         downloadedBase: r.downloadedBase || 0,
         t: null,
@@ -585,8 +917,10 @@ export class Engine extends EventEmitter {
       addedAt: r.addedAt,
       doneAt: r.doneAt,
       seedMs: r.seedMs,
-      progress: r.t?.ready && !r.doneAt ? r.t.progress : r.progress,
+      progress: r.t?.ready && !r.doneAt ? this._prog(r, r.t) : r.progress,
       size: r.size,
+      skip: r.skip,
+      top: r.top,
       uploadedBase: r.uploadedBase + (r.t?.uploaded || 0),
       downloadedBase: r.downloadedBase + (r.t?.downloaded || 0)
     }))
