@@ -261,3 +261,49 @@ test('окно добавления: свой путь, выбор файлов,
 
   await engine.destroy()
 })
+
+test('планировщик скорости: окна по времени, ночь и дни недели', async () => {
+  const { scheduleActive } = await import('../src/main/engine.js')
+  const s = { schedOn: true, schFrom: '23:00', schTo: '07:00', schDays: 'work' }
+  assert.equal(scheduleActive({ ...s, schedOn: false }, new Date(2026, 11, 14, 23, 30)), false, 'выключен')
+  assert.equal(scheduleActive(s, new Date(2026, 11, 14, 23, 30)), true, 'пн 23:30')
+  assert.equal(scheduleActive(s, new Date(2026, 11, 14, 12, 0)), false, 'пн днём вне окна')
+  assert.equal(scheduleActive(s, new Date(2026, 11, 12, 12, 0)), false, 'сб днём')
+  assert.equal(scheduleActive(s, new Date(2026, 11, 12, 2, 0)), true, 'сб 02:00 это ночь пятницы')
+  assert.equal(scheduleActive(s, new Date(2026, 11, 13, 2, 0)), false, 'вс 02:00 это ночь субботы')
+  assert.equal(scheduleActive({ ...s, schDays: 'weekend' }, new Date(2026, 11, 12, 23, 30)), true, 'сб 23:30 по выходным')
+  assert.equal(scheduleActive({ ...s, schDays: 'all' }, new Date(2026, 11, 13, 6, 59)), true)
+})
+
+test('подпапка, перенос завершённых, действие после всех загрузок, список торрентов', async t => {
+  const data = crypto.randomBytes(300 * 1024)
+  const seed = await seedBuffer(data, 'moved.bin')
+  const port = seeder.address().port
+  const moveDir = path.join(tmp, 'completed')
+  const saved = { ...settings }
+  t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
+  Object.assign(settings, { subfolder: true, moveOn: true, movePath: moveDir, limDlOn: false })
+
+  const engine = new Engine({ stateFile: path.join(tmp, 'state3.json'), getSettings, clientOpts, tickMs: 200 })
+  t.after(() => engine.destroy())
+  await engine.init()
+  let allDone = 0
+  engine.on('all-done', () => allDone++)
+  const res = await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: path.join(tmp, 'sub-base') })
+  assert.equal(res.ok, true)
+  const item = () => engine.list().find(x => x.id === res.id)
+  assert.equal(item().path, path.join(tmp, 'sub-base', 'moved'), 'одиночный файл лёг в подпапку')
+  engine.addPeer(res.id, `127.0.0.1:${port}`)
+  await waitFor(() => item().path === moveDir && item().state === 'seeding', { timeout: 60000, label: 'перенос после завершения' })
+  assert.equal(sha(fs.readFileSync(path.join(moveDir, 'moved.bin'))), sha(data))
+  assert.equal(fs.existsSync(path.join(tmp, 'sub-base', 'moved', 'moved.bin')), false, 'из старой папки файл ушёл')
+  assert.equal(allDone, 1, 'событие «все загрузки завершены»')
+  await engine.destroy()
+
+  // список торрентов не восстанавливается, если «помнить список» выключено
+  settings.keepList = false
+  const again = new Engine({ stateFile: path.join(tmp, 'state3.json'), getSettings, clientOpts, tickMs: 200 })
+  t.after(() => again.destroy())
+  await again.init()
+  assert.equal(again.list().length, 0)
+})

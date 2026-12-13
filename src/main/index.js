@@ -8,6 +8,8 @@ import { Engine } from './engine.js'
 import { SettingsStore, DEFAULTS } from './settings.js'
 import { readJson, writeJsonAtomic } from './fsutil.js'
 import { setupUpdater } from './updater.js'
+import { Logger } from './logger.js'
+import { execFile } from 'node:child_process'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 const RENDERER_DIR = path.join(ROOT, 'src', 'renderer')
@@ -25,6 +27,9 @@ let settings = null
 let quitting = false
 let engineClosed = false
 let updater = null
+let logger = null
+let pendingAction = null
+let lastDiskWarn = 0
 let sleepBlocker = null
 let lastAggregate = ''
 
@@ -54,6 +59,8 @@ app.whenReady().then(async () => {
   })
   if (!String(settings.data.path || '').trim()) settings.data.path = app.getPath('downloads')
 
+  logger = new Logger(path.join(userData, 'manytorrent.log'), () => settings.data)
+  logger.info(`Запуск manytorrent ${app.getVersion()} (${process.platform})`)
   engine = new Engine({
     stateFile: path.join(userData, 'torrents.json'),
     getSettings: () => settings.data
@@ -64,8 +71,16 @@ app.whenReady().then(async () => {
   createWindow()
   applyMainSettings(['trayIcon', 'onTop', 'autostart', 'noSleep'], { toEngine: false })
   registerIpc()
-  updater = setupUpdater({ app, getSettings: () => settings.data, send })
+  updater = setupUpdater({
+    app,
+    getSettings: () => settings.data,
+    send: (channel, status) => {
+      send(channel, status)
+      onUpdateStatus(status)
+    }
+  })
   updater.start()
+  setInterval(checkDisk, 60000).unref()
   handleArgs(process.argv)
 
   app.on('activate', () => showWindow())
@@ -75,6 +90,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', event => {
   quitting = true
   if (engineClosed || !engine) return
+  logger?.info('Выход из программы')
   event.preventDefault()
   engineClosed = true
   Promise.resolve(engine.destroy()).catch(() => {}).finally(() => {
@@ -260,11 +276,13 @@ function wireEngine () {
     }
     updateSleepBlocker()
   })
-  engine.on('added', t => notify('added', 'Торрент добавлен', t.name))
-  engine.on('done', t => notify('done', 'Загрузка завершена', t.name))
-  engine.on('torrent-error', (t, message) => notify('error', `Ошибка: ${t.name}`, message))
-  engine.on('limit', t => notify('limit', 'Достигнут лимит раздачи', t.name))
-  engine.on('warning', message => send('app:toast', message))
+  engine.on('added', t => { logger.info(`Добавлен торрент: ${t.name}`); notify('added', 'Торрент добавлен', t.name) })
+  engine.on('done', t => { logger.info(`Загрузка завершена: ${t.name}`); notify('done', 'Загрузка завершена', t.name) })
+  engine.on('torrent-error', (t, message) => { logger.error(`${t.name}: ${message}`); notify('error', `Ошибка: ${t.name}`, message) })
+  engine.on('limit', t => { logger.info(`Достигнут лимит раздачи: ${t.name}`); notify('limit', 'Достигнут лимит раздачи', t.name) })
+  engine.on('moved', t => logger.info(`Файлы перенесены: ${t.name} → ${t.path}`))
+  engine.on('warning', message => { logger.warn(message); send('app:toast', message) })
+  engine.on('all-done', startAfterAll)
   engine.on('pending-meta', meta => send('add:meta', meta))
 }
 
@@ -280,7 +298,7 @@ function inQuietHours (s) {
 
 function notify (kind, title, body) {
   const s = settings.data
-  const flag = { added: 'n_added', done: 'n_done', error: 'n_err', limit: 'n_limit' }[kind]
+  const flag = { added: 'n_added', done: 'n_done', error: 'n_err', limit: 'n_limit', disk: 'n_diskOn', upd: 'n_upd' }[kind]
   if (!s[flag] || inQuietHours(s)) return
   if (s.n_minOnly && win?.isVisible() && !win.isMinimized()) return
   if (s.n_sys !== false && Notification.isSupported()) {
@@ -289,6 +307,69 @@ function notify (kind, title, body) {
     n.show()
   }
   if (s.n_sound) send('app:beep')
+}
+
+/* ---------- действие после всех загрузок ---------- */
+
+const AFTER_SECONDS = 30
+
+function startAfterAll () {
+  const action = settings.data.afterAll
+  if (!action || action === 'none' || pendingAction) return
+  logger.info(`Все загрузки завершены, действие через ${AFTER_SECONDS} с: ${action}`)
+  const until = Date.now() + AFTER_SECONDS * 1000
+  const timer = setTimeout(() => runAfterAll(action), AFTER_SECONDS * 1000)
+  pendingAction = { action, until, timer }
+  showWindow()
+  send('app:pending', { action, until })
+}
+
+function cancelAfterAll () {
+  if (!pendingAction) return false
+  clearTimeout(pendingAction.timer)
+  pendingAction = null
+  logger.info('Действие после загрузок отменено пользователем')
+  send('app:pending', null)
+  return true
+}
+
+async function runAfterAll (action) {
+  pendingAction = null
+  send('app:pending', null)
+  if (action === 'quit') { logger.info('Закрываю приложение'); quitting = true; app.quit(); return }
+  const cmds = {
+    win32: { sleep: ['rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']], shutdown: ['shutdown', ['/s', '/t', '5']] },
+    darwin: { sleep: ['pmset', ['sleepnow']], shutdown: ['osascript', ['-e', 'tell app "System Events" to shut down']] },
+    linux: { sleep: ['systemctl', ['suspend']], shutdown: ['systemctl', ['poweroff']] }
+  }[process.platform]?.[action]
+  if (!cmds) return
+  logger.info(`Выполняю: ${action}`)
+  if (action === 'shutdown') await engine.destroy().catch(() => {})
+  execFile(cmds[0], cmds[1], err => { if (err) logger.error(`Не удалось выполнить ${action}: ${err.message}`) })
+}
+
+/* ---------- свободное место и обновления ---------- */
+
+async function checkDisk () {
+  const s = settings.data
+  if (s.n_diskOn === false || !engine.hasActiveDownloads()) return
+  const free = await freeSpace(s.path)
+  const need = (Number(s.n_disk) || 10) * 1073741824
+  if (free == null || free >= need || Date.now() - lastDiskWarn < 30 * 60000) return
+  lastDiskWarn = Date.now()
+  const text = `Свободно ${(free / 1073741824).toFixed(1)} ГБ в папке загрузок`
+  logger.warn(text)
+  notify('disk', 'Мало места на диске', text)
+  send('app:toast', 'Мало места на диске. ' + text)
+}
+
+let lastUpdNote = ''
+function onUpdateStatus (st) {
+  logger.info(`Обновление: ${st.state}${st.version ? ' ' + st.version : ''}${st.message ? ' (' + st.message + ')' : ''}`)
+  if ((st.state === 'available' || st.state === 'ready') && lastUpdNote !== st.state + st.version) {
+    lastUpdNote = st.state + st.version
+    notify('upd', 'Доступно обновление', `Версия ${st.version}`)
+  }
 }
 
 /* ---------- добавление торрентов ---------- */
@@ -495,6 +576,14 @@ function registerIpc () {
 
   handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, data: app.getPath('userData') }))
   handle('app:openData', () => shell.openPath(app.getPath('userData')))
+  handle('app:assocTorrent', async () => {
+    if (process.platform === 'win32') { await shell.openExternal('ms-settings:defaultapps'); return 'settings' }
+    return false
+  })
+  handle('app:openLog', () => shell.openPath(logger.ensure()))
+  handle('app:cancelPending', () => cancelAfterAll())
+  handle('app:pendingState', () => (pendingAction ? { action: pendingAction.action, until: pendingAction.until } : null))
+  handle('updates:download', () => updater.download())
   handle('app:assocMagnet', () => {
     try { return app.setAsDefaultProtocolClient('magnet') } catch { return false }
   })

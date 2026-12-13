@@ -71,6 +71,7 @@
       <button class="nav-item" data-view="about"><svg class="ic"><use href="#i-info"/></svg>О программе</button>
     </nav>
 
+    <div class="pending-bar" id="pending" hidden><span id="pending-txt"></span><button class="btn sm" id="pending-cancel" type="button">Отменить</button></div>
     <button class="upd-btn" id="upd" hidden><svg class="ic"><use href="#i-refresh"/></svg><span id="upd-txt"></span></button>
     <div class="sidebar-foot">
       <div class="badge"><svg class="ic"><use href="#i-spark"/></svg></div>
@@ -434,8 +435,6 @@ wss://tracker.openwebtorrent.com</textarea></div></div>
 <section class="sec" id="sec-advanced">
   <div class="card">
     <h2><svg class="ic"><use href="#i-monitor"/></svg>Система</h2>
-    <div class="set"><span class="lab">Автоматически устанавливать обновления</span><button class="toggle on" data-k="autoUpdate"></button></div>
-    <div class="set"><span class="lab">Версия <span id="upd-ver"></span> <span class="upd-state" id="upd-state"></span></span><button class="btn" data-act="check-update">Проверить обновления</button></div>
     <div class="set"><span class="lab">Запускать вместе с системой</span><button class="toggle" data-k="autostart"></button></div>
     <div class="set"><span class="lab">Не давать компьютеру засыпать во время загрузки</span><button class="toggle on" data-k="noSleep"></button></div>
     <div class="set"><span class="lab">Открывать файлы .torrent в manytorrent</span><button class="btn" data-act="assoc-torrent">Назначить</button></div>
@@ -476,8 +475,8 @@ wss://tracker.openwebtorrent.com</textarea></div></div>
     <div class="set"><span class="lab">Проверять обновления</span><button class="toggle on" data-k="updCheck"></button></div>
     <div class="set"><span class="lab">Канал обновлений</span>
       <select class="sel" data-k="updChannel"><option value="stable" selected>Стабильный</option><option value="beta">Бета</option></select></div>
-    <div class="set"><span class="lab">Устанавливать обновления автоматически</span><button class="toggle" data-k="updAuto"></button></div>
-    <div class="set"><span class="lab">Текущая версия 1.0.0</span><button class="btn" data-act="check-update">Проверить сейчас</button></div>
+    <div class="set"><span class="lab">Устанавливать обновления автоматически</span><button class="toggle on" data-k="updAuto"></button></div>
+    <div class="set"><span class="lab">Текущая версия <span id="upd-ver"></span> <span class="upd-state" id="upd-state"></span></span><button class="btn" data-act="check-update">Проверить сейчас</button></div>
   </div>
 
   <div class="card">

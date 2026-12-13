@@ -52,6 +52,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     assocMagnet: () => invoke('app:assocMagnet'),
     ready: () => invoke('app:ready'),
     checkUpdate: () => invoke('updates:check'),
+    downloadUpdate: () => invoke('updates:download'),
+    assocTorrent: () => invoke('app:assocTorrent'),
+    openLog: () => invoke('app:openLog'),
+    cancelPending: () => invoke('app:cancelPending'),
     installUpdate: () => invoke('updates:install'),
     updateStatus: () => invoke('updates:status')
   },
@@ -62,6 +66,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     beep: cb => on('app:beep', cb),
     maximized: cb => on('win:maximized', cb),
     updateStatus: cb => on('update:status', cb),
+    pending: cb => on('app:pending', cb),
     addOpen: cb => on('add:open', cb),
     addMeta: cb => on('add:meta', cb)
   }

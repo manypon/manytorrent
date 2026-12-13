@@ -10,7 +10,7 @@ export const DEFAULTS = {
   limDlOn: false, limDl: 2048, limUlOn: false, limUl: 512,
   maxDl: 5, maxSeed: 5,
   copyOn: false,
-  addDialog: true, autoUpdate: true, recentPaths: [], autoStart: true, delTorrent: false, strategy: 'rarest',
+  addDialog: true, recentPaths: [], autoStart: true, delTorrent: false, strategy: 'rarest',
   queueOn: true,
   keepSeed: true, ratioOn: false, ratio: 2, seedTimeOn: false, seedTime: 120, limitAction: 'stop',
   // сеть

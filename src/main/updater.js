@@ -17,9 +17,18 @@ export function setupUpdater ({ app, getSettings, send }) {
   autoUpdater.logger = null
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
+  const configure = byUser => {
+    const s = getSettings()
+    const auto = s.updAuto !== false
+    autoUpdater.autoDownload = auto
+    autoUpdater.autoInstallOnAppQuit = auto
+    autoUpdater.allowPrerelease = s.updChannel === 'beta'
+    autoUpdater.allowDowngrade = false
+    return auto
+  }
 
   autoUpdater.on('checking-for-update', () => push({ state: 'checking' }))
-  autoUpdater.on('update-available', info => push({ state: 'downloading', version: info.version, percent: 0 }))
+  autoUpdater.on('update-available', info => push({ state: autoUpdater.autoDownload ? 'downloading' : 'available', version: info.version, percent: 0 }))
   autoUpdater.on('update-not-available', () => { push({ state: 'none' }); manual = false })
   autoUpdater.on('download-progress', p => push({ state: 'downloading', version: status.version, percent: Math.round(p.percent || 0) }))
   autoUpdater.on('update-downloaded', info => { push({ state: 'ready', version: info.version }); manual = false })
@@ -31,9 +40,9 @@ export function setupUpdater ({ app, getSettings, send }) {
 
   async function check ({ byUser = false } = {}) {
     if (!enabled()) return { state: 'dev' }
-    if (status.state === 'downloading' || status.state === 'ready') return status
+    if (status.state === 'downloading' || status.state === 'ready' || status.state === 'available') return status
     manual = byUser
-    autoUpdater.autoDownload = byUser || getSettings().autoUpdate !== false
+    configure(byUser)
     try {
       await autoUpdater.checkForUpdates()
     } catch (err) {
@@ -44,9 +53,16 @@ export function setupUpdater ({ app, getSettings, send }) {
 
   function start () {
     if (!enabled() || process.env.MANYTORRENT_NO_UPDATE) return
-    setTimeout(() => { if (getSettings().autoUpdate !== false) check() }, 15000)
-    timer = setInterval(() => { if (getSettings().autoUpdate !== false) check() }, SIX_HOURS)
+    setTimeout(() => { if (getSettings().updCheck !== false) check() }, 15000)
+    timer = setInterval(() => { if (getSettings().updCheck !== false) check() }, SIX_HOURS)
     timer.unref?.()
+  }
+
+  async function download () {
+    if (status.state !== 'available') return false
+    push({ state: 'downloading', version: status.version, percent: 0 })
+    try { await autoUpdater.downloadUpdate() } catch (err) { push({ state: 'error', message: String(err?.message || err).split('\n')[0].slice(0, 160) }) }
+    return true
   }
 
   function install () {
@@ -55,5 +71,5 @@ export function setupUpdater ({ app, getSettings, send }) {
     return true
   }
 
-  return { check, install, start, getStatus: () => status, stop: () => clearInterval(timer) }
+  return { check, install, download, start, getStatus: () => status, stop: () => clearInterval(timer) }
 }

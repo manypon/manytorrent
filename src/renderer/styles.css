@@ -336,3 +336,6 @@ select.sel{flex:0 1 327px;width:auto;min-width:140px}
 .upd-btn:hover{background:color-mix(in srgb,var(--accent) 88%,#fff)}
 .upd-btn .ic{width:16px;height:16px}
 .upd-state{color:var(--muted)}
+
+.pending-bar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:16px;padding:12px 16px 12px 20px;border-radius:14px;background:var(--panel);border:1px solid var(--accent);box-shadow:0 12px 40px rgba(0,0,0,.45);font-size:14px}
+.pending-bar[hidden]{display:none}

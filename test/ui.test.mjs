@@ -129,7 +129,7 @@ try {
   await page.waitForFunction(() => /100%/.test(document.querySelector('.row .pct')?.textContent || ''), null, { timeout: 60000 })
   await page.waitForFunction(() => /Раздаётся/.test(document.querySelector('.row .t-state')?.textContent || ''), null, { timeout: 15000 })
   assert.match(await rowText(page, '.t-name'), /ubuntu-test\.iso/)
-  const file = path.join(customDir, 'ubuntu-test.iso')
+  const file = path.join(customDir, 'ubuntu-test', 'ubuntu-test.iso')
   assert.equal(sha(fs.readFileSync(file)), sha(payload), 'файл на диске совпадает с оригиналом')
   assert.match(await page.locator('#d-name').innerText(), /ubuntu-test/)
   await sleep(1000) // дать закончиться анимации полосы прогресса
@@ -137,6 +137,12 @@ try {
   assert.ok(await page.evaluate(() => { const b = document.querySelector('.row .bar i'); return b.offsetWidth >= b.parentElement.offsetWidth - 1 }), 'полоса заполнена целиком')
   await page.screenshot({ path: path.join(SHOTS, '2-seeding.png') })
   log('6 МБ скачаны в выбранную папку, хеш файла совпал, торрент раздаётся')
+
+  const logText = fs.readFileSync(path.join(dataDir, 'manytorrent.log'), 'utf8')
+  assert.match(logText, /Запуск manytorrent/)
+  assert.match(logText, /Добавлен торрент: ubuntu-test\.iso/)
+  assert.match(logText, /Загрузка завершена: ubuntu-test\.iso/)
+  log('журнал событий пишется, одиночный файл лёг в подпапку')
 
   stage('Вкладки нижней панели')
   await page.click('#dtabs [data-dt="files"]')
@@ -213,7 +219,7 @@ try {
   await page.click('#del-ok')
   await page.waitForFunction(() => !document.querySelector('.row'))
   await sleep(500)
-  assert.ok(!fs.existsSync(path.join(customDir, 'ubuntu-test.iso')), 'файл удалён с диска')
+  assert.ok(!fs.existsSync(path.join(customDir, 'ubuntu-test', 'ubuntu-test.iso')), 'файл удалён с диска')
   log('торрент и файл удалены, список пуст')
 
   stage('Итог')

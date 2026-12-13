@@ -947,7 +947,7 @@ function onUpdate (list) {
 // Какие настройки уже работают. Остальные помечаются «Скоро».
 const LIVE_KEYS = new Set([
   'path', 'limDlOn', 'limDl', 'limUlOn', 'limUl', 'maxDl', 'maxSeed', 'copyOn', 'copyPath',
-  'addDialog', 'autoUpdate', 'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
+  'addDialog', 'moveOn', 'movePath', 'subfolder', 'skipIdle', 'idleKbps', 'afterAll', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl', 'n_diskOn', 'n_disk', 'n_upd', 'anon', 'stats', 'keepList', 'logOn', 'logLevel', 'logSize', 'updCheck', 'updChannel', 'updAuto', 'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
   'seedTimeOn', 'seedTime', 'limitAction',
   'port', 'randPort', 'upnp', 'utp', 'connPer', 'slots', 'trkOn', 'trackers',
   'theme', 'scale', 'compact', 'anim', 'details', 'zebra', 'col_size', 'col_speed', 'col_eta', 'units',
@@ -957,9 +957,9 @@ const LIVE_KEYS = new Set([
   'dht', 'pex', 'lsd', 'enc', 'blOn', 'blPath', 'blUrl',
   'autostart', 'noSleep'
 ])
-const LIVE_ACTS = new Set(['pick', 'rand-port', 'beep', 'clear-history', 'clear-done', 'assoc-magnet', 'check-update', 'open-data', 'export', 'import', 'reset'])
+const LIVE_ACTS = new Set(['pick', 'rand-port', 'beep', 'clear-history', 'clear-done', 'assoc-magnet', 'assoc-torrent', 'open-log', 'check-update', 'open-data', 'export', 'import', 'reset'])
 // В демо-режиме (без Electron) часть настроек не влияет ни на что
-const ELECTRON_ONLY = new Set(['pick', 'assoc-magnet', 'open-data'])
+const ELECTRON_ONLY = new Set(['pick', 'assoc-magnet', 'assoc-torrent', 'open-log', 'open-data'])
 
 function setDeps (el, on) {
   (el.dataset.dep || '').split(',').filter(Boolean).forEach(id => {
@@ -1122,6 +1122,12 @@ cards.addEventListener('click', async e => {
       break
     }
     case 'assoc-magnet': toast((await api.app.assocMagnet()) ? 'manytorrent назначен для magnet-ссылок' : 'Не удалось назначить приложение'); break
+    case 'assoc-torrent': {
+      const res = await api.app.assocTorrent()
+      toast(res === 'settings' ? 'В открывшемся окне Windows найдите .torrent и выберите manytorrent' : 'На этой системе выберите программу для .torrent в настройках файлов')
+      break
+    }
+    case 'open-log': api.app.openLog(); break
     case 'check-update': {
       if (!api) { toast('Проверка обновлений доступна в приложении'); break }
       const st = await api.app.checkUpdate()
@@ -1227,12 +1233,15 @@ function showUpdate (st) {
   const text = {
     checking: 'проверяю…', none: 'актуальна', idle: '', dev: '',
     downloading: `загружается ${st.version || ''} ${st.percent ?? 0}%`,
+    available: `доступна версия ${st.version}`,
     ready: `готова версия ${st.version}`,
     error: 'не удалось проверить'
   }[st.state] ?? ''
   if (label) label.textContent = text ? '· ' + text : ''
-  btn.hidden = st.state !== 'ready'
+  btn.hidden = st.state !== 'ready' && st.state !== 'available'
+  btn.dataset.state = st.state
   if (st.state === 'ready') $('#upd-txt').textContent = 'Обновить до ' + st.version
+  if (st.state === 'available') $('#upd-txt').textContent = 'Скачать версию ' + st.version
   const key = st.state + (st.version || '')
   if (key !== lastUpd) {
     lastUpd = key
@@ -1240,7 +1249,27 @@ function showUpdate (st) {
     else if (st.state === 'error' && /./.test(st.message || '')) toast('Обновление: ' + st.message)
   }
 }
-$('#upd').addEventListener('click', () => { if (api) api.app.installUpdate() })
+$('#upd').addEventListener('click', () => {
+  if (!api) return
+  if ($('#upd').dataset.state === 'available') api.app.downloadUpdate(); else api.app.installUpdate()
+})
+
+/* действие после завершения всех загрузок: обратный отсчёт с отменой */
+let pendTimer = null
+const PEND_TEXT = { quit: 'закрою приложение', sleep: 'переведу компьютер в сон', shutdown: 'выключу компьютер' }
+function showPending (p) {
+  clearInterval(pendTimer)
+  const bar = $('#pending')
+  if (!p) { bar.hidden = true; return }
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((p.until - Date.now()) / 1000))
+    $('#pending-txt').textContent = `Все загрузки завершены. Через ${left} с ${PEND_TEXT[p.action] || p.action}`
+  }
+  tick()
+  bar.hidden = false
+  pendTimer = setInterval(tick, 500)
+}
+$('#pending-cancel').addEventListener('click', () => { if (api) api.app.cancelPending() })
 
 function toast (msg) {
   const t = $('#toast')
@@ -1346,6 +1375,7 @@ async function boot () {
     api.on.toast(toast)
     api.on.beep(beep)
     api.on.updateStatus(showUpdate)
+    api.on.pending(showPending)
     api.app.updateStatus().then(showUpdate)
     api.app.ready()
   } else {

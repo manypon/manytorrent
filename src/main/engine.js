@@ -1,17 +1,41 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import WebTorrent from 'webtorrent'
 import parseTorrent from 'parse-torrent'
 import { readJson, writeJsonAtomic, isInside } from './fsutil.js'
 
 /** Настройки, при изменении которых нужно пересоздать клиент WebTorrent */
 const NET_KEYS = new Set([
-  'port', 'randPort', 'upnp', 'utp', 'dht', 'lsd', 'pex', 'enc', 'connPer', 'blOn', 'blPath', 'blUrl'
+  'port', 'randPort', 'upnp', 'utp', 'dht', 'lsd', 'pex', 'enc', 'connPer', 'blOn', 'blPath', 'blUrl', 'anon'
 ])
+const LIMIT_KEYS = new Set(['limDlOn', 'limDl', 'limUlOn', 'limUl', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl'])
 const SECURE = { off: 0, prefer: 1, require: 2 }
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d }
+/** Входит ли момент now в окно планировщика скорости */
+export function scheduleActive (s, now = new Date()) {
+  if (!s.schedOn) return false
+  const toMin = v => { const [h, m] = String(v || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0) }
+  const from = toMin(s.schFrom)
+  const to = toMin(s.schTo)
+  const cur = now.getHours() * 60 + now.getMinutes()
+  let inWin
+  let day = now.getDay()
+  if (from === to) inWin = true
+  else if (from < to) inWin = cur >= from && cur < to
+  else {
+    inWin = cur >= from || cur < to
+    if (cur < to) day = (day + 6) % 7 // ночная часть окна относится к предыдущему дню
+  }
+  if (!inWin) return false
+  const weekend = day === 0 || day === 6
+  if (s.schDays === 'work') return !weekend
+  if (s.schDays === 'weekend') return weekend
+  return true
+}
 const safeName = name => String(name || 'torrent').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120)
 
 /**
@@ -74,8 +98,7 @@ export class Engine extends EventEmitter {
 
   _clientOpts () {
     const s = this.getSettings()
-    const dl = num(s.limDl, 0)
-    const ul = num(s.limUl, 0)
+    const lim = this._limits()
     const opts = {
       torrentPort: this._portOverride ?? (s.randPort ? 0 : num(s.port, 6881)),
       dht: s.dht === false ? false : {},
@@ -86,14 +109,44 @@ export class Engine extends EventEmitter {
       utp: s.utp === true,
       maxConns: Math.max(5, num(s.connPer, 55)),
       secure: SECURE[s.enc] ?? 1,
-      downloadLimit: s.limDlOn && dl > 0 ? Math.round(dl * 1024) : -1,
-      uploadLimit: s.limUlOn && ul > 0 ? Math.round(ul * 1024) : -1
+      downloadLimit: lim.dl,
+      uploadLimit: lim.ul
+    }
+    if (s.anon) {
+      // анонимный режим: случайный идентификатор без названия клиента, без поиска в локальной сети
+      opts.peerId = new Uint8Array(randomBytes(20))
+      opts.lsd = false
     }
     if (s.blOn) {
       const src = String(s.blPath || '').trim() || String(s.blUrl || '').trim()
       if (src) opts.blocklist = src
     }
     return { ...opts, ...this.extraClientOpts }
+  }
+
+  /** Итоговые лимиты (байт/с, -1 без ограничения) с учётом планировщика */
+  _limits () {
+    const s = this.getSettings()
+    const pick = (on, v, sched) => {
+      const base = on && num(v, 0) > 0 ? Math.round(num(v, 0) * 1024) : -1
+      const sch = sched > 0 ? Math.round(sched * 1024) : -1
+      if (base < 0) return sch
+      if (sch < 0) return base
+      return Math.min(base, sch)
+    }
+    const active = scheduleActive(s)
+    this._schedActive = active
+    return {
+      dl: pick(s.limDlOn, s.limDl, active ? num(s.schDl, 0) : 0),
+      ul: pick(s.limUlOn, s.limUl, active ? num(s.schUl, 0) : 0)
+    }
+  }
+
+  _applyLimits () {
+    if (!this.client || this.client.destroyed) return
+    const lim = this._limits()
+    this.client.throttleDownload(lim.dl)
+    this.client.throttleUpload(lim.ul)
   }
 
   async _createClient () {
@@ -146,15 +199,7 @@ export class Engine extends EventEmitter {
     const keys = new Set(changed)
     if (keys.has('port') || keys.has('randPort')) this._portOverride = null
     if ([...keys].some(k => NET_KEYS.has(k))) return this._rebuild()
-    const s = this.getSettings()
-    if (keys.has('limDlOn') || keys.has('limDl')) {
-      const v = num(s.limDl, 0)
-      this.client.throttleDownload(s.limDlOn && v > 0 ? Math.round(v * 1024) : -1)
-    }
-    if (keys.has('limUlOn') || keys.has('limUl')) {
-      const v = num(s.limUl, 0)
-      this.client.throttleUpload(s.limUlOn && v > 0 ? Math.round(v * 1024) : -1)
-    }
+    if ([...keys].some(k => LIMIT_KEYS.has(k))) this._applyLimits()
     this._schedule()
   }
 
@@ -303,6 +348,12 @@ export class Engine extends EventEmitter {
     } catch (err) {
       return { ok: false, error: `Не удалось создать папку: ${err.code || err.message}` }
     }
+    let dir2 = dir
+    if (s.subfolder === true && pd.files?.length === 1) {
+      // одиночный файл кладём в отдельную папку с названием торрента
+      dir2 = path.join(dir, safeName(pd.name.replace(/\.[^./\\]{1,6}$/, '')))
+      try { await fsp.mkdir(dir2, { recursive: true }) } catch { dir2 = dir }
+    }
     let skip = null
     let size = pd.size
     if (pd.files && Array.isArray(selected)) {
@@ -320,7 +371,7 @@ export class Engine extends EventEmitter {
       name: pd.name,
       magnet: pd.torrentFile ? null : pd.magnet,
       torrentFile: pd.torrentFile,
-      path: dir,
+      path: dir2,
       userPaused: paused ?? (start === undefined ? s.autoStart === false : !start),
       stopped: false,
       error: null,
@@ -611,13 +662,16 @@ export class Engine extends EventEmitter {
     const maxDl = queueOn ? Math.max(1, num(s.maxDl, 5)) : Infinity
     const maxSeed = queueOn ? Math.max(1, num(s.maxSeed, 5)) : Infinity
     const list = [...this.recs.values()].sort((a, b) => (b.top ? 1 : 0) - (a.top ? 1 : 0) || a.addedAt - b.addedAt)
+    const skipIdle = s.skipIdle === true
     let dl = 0
     let seed = 0
     for (const rec of list) {
-      const wants = !rec.userPaused && !rec.stopped && !rec.error
+      const wants = !rec.userPaused && !rec.stopped && !rec.error && !rec.moving
       if (!wants) { if (rec.t) this._stop(rec); continue }
       if (rec.doneAt) {
         if (seed < maxSeed) { seed++; if (!rec.t) this._start(rec) } else if (rec.t) this._stop(rec)
+      } else if (skipIdle && rec.idleFlag && rec.t) {
+        // неактивный торрент не занимает слот очереди
       } else if (dl < maxDl) { dl++; if (!rec.t) this._start(rec) } else if (rec.t) this._stop(rec)
     }
   }
@@ -681,7 +735,7 @@ export class Engine extends EventEmitter {
       rec.doneAt ||= Date.now()
       rec.progress = 1
       this._saveSoon()
-      if (first) this.emit('done', this._pub(rec))
+      if (first) { this.emit('done', this._pub(rec)); this._afterDone(rec) }
       this._schedule()
     })
   }
@@ -746,6 +800,48 @@ export class Engine extends EventEmitter {
     rec.downloadedBase += t.downloaded || 0
   }
 
+  /** После завершения торрента: перенос файлов, проверка «все загрузки закончены» */
+  _afterDone (rec) {
+    this._completedAny = true
+    const s = this.getSettings()
+    if (s.moveOn && String(s.movePath || '').trim() && path.resolve(s.movePath) !== path.resolve(rec.path)) {
+      this._moveFinished(rec, String(s.movePath).trim())
+    }
+    const left = [...this.recs.values()].some(r => !r.doneAt && !r.userPaused && !r.stopped && !r.error)
+    if (!left) this.emit('all-done')
+  }
+
+  _moveFinished (rec, dest) {
+    rec.moving = true
+    rec.op = rec.op.then(async () => {
+      try {
+        await this._doStop(rec)
+        const info = await this._infoOf(rec)
+        if (!info?.name) throw new Error('нет данных о файлах')
+        await fsp.mkdir(dest, { recursive: true })
+        const from = path.join(rec.path, info.name)
+        const to = path.join(dest, info.name)
+        if (!isInside(path.resolve(rec.path), path.resolve(from))) throw new Error('недопустимое имя')
+        if (fs.existsSync(to)) throw new Error('такой файл или папка уже есть в целевой папке')
+        try {
+          await fsp.rename(from, to)
+        } catch (err) {
+          if (err.code !== 'EXDEV') throw err
+          await fsp.cp(from, to, { recursive: true })
+          await fsp.rm(from, { recursive: true, force: true })
+        }
+        rec.path = dest
+        this._saveSoon()
+        this.emit('moved', this._pub(rec))
+      } catch (err) {
+        this.emit('warning', `Не удалось перенести «${rec.name}»: ${err.message}`)
+      } finally {
+        rec.moving = false
+        this._schedule()
+      }
+    }).catch(() => {})
+  }
+
   _fail (rec, err) {
     rec.error = err?.message || String(err)
     this.emit('torrent-error', this._pub(rec), rec.error)
@@ -783,6 +879,16 @@ export class Engine extends EventEmitter {
       const t = rec.t
       if (!t) continue
       this._hookTrackers(rec, t)
+      if (s.skipIdle === true && t.ready && !rec.doneAt) {
+        const thr = Math.max(0, num(s.idleKbps, 2)) * 1024
+        if (t.downloadSpeed < thr || thr === 0) {
+          rec.idleSince ||= now
+          if (!rec.idleFlag && now - rec.idleSince > 60000) { rec.idleFlag = true; changed = true }
+        } else {
+          rec.idleSince = null
+          if (rec.idleFlag) { rec.idleFlag = false; changed = true }
+        }
+      } else if (rec.idleFlag || rec.idleSince) { rec.idleFlag = false; rec.idleSince = null; changed = true }
       if (t.ready && !rec.doneAt) rec.progress = Math.max(0, Math.min(1, this._prog(rec, t)))
       if (rec.skip && t.ready && !rec.doneAt && t.files?.length && this._selDone(rec, t)) {
         // у торрента с частичным выбором событие 'done' не наступает — завершаем сами
@@ -790,6 +896,7 @@ export class Engine extends EventEmitter {
         rec.progress = 1
         changed = true
         this.emit('done', this._pub(rec))
+        this._afterDone(rec)
         continue
       }
       if (!rec.doneAt || !(t.done || (rec.skip && t.ready))) continue
@@ -806,6 +913,7 @@ export class Engine extends EventEmitter {
         else rec.stopped = true
       }
     }
+    if (s.schedOn !== undefined && scheduleActive(s) !== this._schedActive) this._applyLimits()
     for (const pd of [...this.pending.values()]) {
       if (now - pd.ts > 10 * 60000) { this._dropPending(pd.id); continue }
       // метаданные magnet: повторяем попытку, если клиент перезапускался или была ошибка
@@ -871,6 +979,7 @@ export class Engine extends EventEmitter {
   /* ---------- сохранение списка ---------- */
 
   _load () {
+    if (this.getSettings().keepList === false) return
     const data = readJson(this.stateFile, null)
     if (!data || !Array.isArray(data.torrents)) return
     for (const r of data.torrents) {
