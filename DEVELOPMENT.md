@@ -97,3 +97,9 @@ npm run test:ui   # сквозной тест в настоящем Electron (н
 программе; переменная `MANYTORRENT_NO_UPDATE=1` отключает её совсем.
 
 uTP по умолчанию выключен: в Electron нативный модуль `utp-native` вызывал падение процесса при выходе.
+
+## Сеть: прокси, интерфейс, удалённое управление
+
+- `src/main/netpatch.js` один раз подменяет `net.connect`: исходящие TCP-пиры идут через HTTP CONNECT или SOCKS5 и/или с адреса выбранного интерфейса. Трекеры проксируются штатно через `proxyOpts` (bittorrent-tracker). Локальные адреса по умолчанию идут напрямую (в тестах `proxyBypassLocal: false`).
+- `src/main/web.js`: HTTP-сервер с Basic-авторизацией; POST требуют заголовок `X-Requested-With: manytorrent` (защита от CSRF). Пароль хранится в `settings.json` открытым текстом.
+- Неполные файлы: `rec.path` указывает на папку неполных, `rec.finalPath` куда переедет торрент; `.part` реализован классом `PartChunkStore` поверх `fs-chunk-store`. Завершение (`_finalize`) останавливает торрент, снимает `.part`, переносит и запускает снова.

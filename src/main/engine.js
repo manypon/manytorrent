@@ -5,12 +5,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import WebTorrent from 'webtorrent'
+import FSChunkStore from 'fs-chunk-store'
+import { SocksProxyAgent } from 'socks-proxy-agent'
+import { HttpProxyAgent } from 'http-proxy-agent'
+import { HttpsProxyAgent } from 'https-proxy-agent'
+import { configureNetwork, interfaceAddress } from './netpatch.js'
 import parseTorrent from 'parse-torrent'
 import { readJson, writeJsonAtomic, isInside } from './fsutil.js'
 
 /** Настройки, при изменении которых нужно пересоздать клиент WebTorrent */
 const NET_KEYS = new Set([
-  'port', 'randPort', 'upnp', 'utp', 'dht', 'lsd', 'pex', 'enc', 'connPer', 'blOn', 'blPath', 'blUrl', 'anon'
+  'port', 'randPort', 'upnp', 'utp', 'dht', 'lsd', 'pex', 'enc', 'connPer', 'blOn', 'blPath', 'blUrl', 'anon',
+  'proxy', 'pxHost', 'pxPort', 'pxAuth', 'pxUser', 'pxPass', 'iface'
 ])
 const LIMIT_KEYS = new Set(['limDlOn', 'limDl', 'limUlOn', 'limUl', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl'])
 const SECURE = { off: 0, prefer: 1, require: 2 }
@@ -36,6 +42,15 @@ export function scheduleActive (s, now = new Date()) {
   if (s.schDays === 'weekend') return weekend
   return true
 }
+/** Файловое хранилище, которое дописывает .part к именам файлов, пока торрент не скачан */
+class PartChunkStore extends FSChunkStore {
+  constructor (chunkLength, opts = {}) {
+    super(chunkLength, {
+      ...opts,
+      files: (opts.files || []).map(f => ({ path: f.path + '.part', length: f.length, offset: f.offset }))
+    })
+  }
+}
 const safeName = name => String(name || 'torrent').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120)
 
 /**
@@ -51,12 +66,13 @@ const safeName = name => String(name || 'torrent').replace(/[\\/:*?"<>|\u0000-\u
  *   error       ошибка
  */
 export class Engine extends EventEmitter {
-  constructor ({ stateFile, getSettings, tickMs = 1000, clientOpts = {} }) {
+  constructor ({ stateFile, getSettings, tickMs = 1000, clientOpts = {}, proxyBypassLocal = true }) {
     super()
     this.stateFile = stateFile
     this.getSettings = getSettings
     this.tickMs = tickMs
     this.extraClientOpts = clientOpts
+    this.proxyBypassLocal = proxyBypassLocal
     this.recs = new Map()
     this.pending = new Map()
     this.client = null
@@ -112,6 +128,22 @@ export class Engine extends EventEmitter {
       downloadLimit: lim.dl,
       uploadLimit: lim.ul
     }
+    const px = this._proxyCfg(s)
+    if (px) {
+      // через прокси идёт только TCP: всё, что утекло бы мимо него, отключаем
+      opts.dht = false
+      opts.lsd = false
+      opts.utp = false
+      opts.natUpnp = false
+      opts.natPmp = false
+      const auth = px.user ? `${encodeURIComponent(px.user)}:${encodeURIComponent(px.pass)}@` : ''
+      if (px.type === 'socks5') {
+        opts.tracker = { proxyOpts: { socksProxy: new SocksProxyAgent(`socks5h://${auth}${px.host}:${px.port}`) } }
+      } else {
+        const url = `http://${auth}${px.host}:${px.port}`
+        opts.tracker = { proxyOpts: { httpAgent: new HttpProxyAgent(url), httpsAgent: new HttpsProxyAgent(url) } }
+      }
+    }
     if (s.anon) {
       // анонимный режим: случайный идентификатор без названия клиента, без поиска в локальной сети
       opts.peerId = new Uint8Array(randomBytes(20))
@@ -122,6 +154,14 @@ export class Engine extends EventEmitter {
       if (src) opts.blocklist = src
     }
     return { ...opts, ...this.extraClientOpts }
+  }
+
+  _proxyCfg (s) {
+    const type = s.proxy === 'http' || s.proxy === 'socks5' ? s.proxy : null
+    const host = String(s.pxHost || '').trim()
+    const port = num(s.pxPort, 0)
+    if (!type || !host || port < 1 || port > 65535) return null
+    return { type, host, port, user: s.pxAuth ? String(s.pxUser || '') : '', pass: s.pxAuth ? String(s.pxPass || '') : '' }
   }
 
   /** Итоговые лимиты (байт/с, -1 без ограничения) с учётом планировщика */
@@ -150,6 +190,11 @@ export class Engine extends EventEmitter {
   }
 
   async _createClient () {
+    const sNet = this.getSettings()
+    const wanted = sNet.iface === 'eth' || sNet.iface === 'wifi' ? sNet.iface : null
+    const localAddress = wanted ? interfaceAddress(wanted) : null
+    if (wanted && !localAddress) this.emit('warning', 'Выбранный сетевой интерфейс не найден, используется любой')
+    configureNetwork({ proxy: this._proxyCfg(sNet), bypassLocal: this.proxyBypassLocal, localAddress })
     const client = new WebTorrent(this._clientOpts())
     this.client = client
     client.on('error', err => this._onClientError(err, client))
@@ -354,6 +399,14 @@ export class Engine extends EventEmitter {
       dir2 = path.join(dir, safeName(pd.name.replace(/\.[^./\\]{1,6}$/, '')))
       try { await fsp.mkdir(dir2, { recursive: true }) } catch { dir2 = dir }
     }
+    let finalPath = null
+    if (s.incOn && String(s.incPath || '').trim() && path.resolve(s.incPath) !== path.resolve(dir2)) {
+      // качаем в папку для неполных, по завершении переедем в dir2
+      const inc = String(s.incPath).trim()
+      try { await fsp.mkdir(inc, { recursive: true }); finalPath = dir2; dir2 = inc } catch {
+        this.emit('warning', 'Не удалось создать папку для неполных файлов, качаю сразу в выбранную')
+      }
+    }
     let skip = null
     let size = pd.size
     if (pd.files && Array.isArray(selected)) {
@@ -372,6 +425,8 @@ export class Engine extends EventEmitter {
       magnet: pd.torrentFile ? null : pd.magnet,
       torrentFile: pd.torrentFile,
       path: dir2,
+      finalPath,
+      usePart: s.partExt === true,
       userPaused: paused ?? (start === undefined ? s.autoStart === false : !start),
       stopped: false,
       error: null,
@@ -695,6 +750,7 @@ export class Engine extends EventEmitter {
       uploads: Math.max(1, num(s.slots, 10))
     }
     if (rec.skip?.length) opts.deselect = true
+    if (rec.usePart && !rec.doneAt) opts.store = PartChunkStore
     if (s.trkOn) {
       const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?|wss?):\/\//i.test(u))
       if (list.length) opts.announce = list
@@ -804,37 +860,51 @@ export class Engine extends EventEmitter {
   _afterDone (rec) {
     this._completedAny = true
     const s = this.getSettings()
-    if (s.moveOn && String(s.movePath || '').trim() && path.resolve(s.movePath) !== path.resolve(rec.path)) {
-      this._moveFinished(rec, String(s.movePath).trim())
-    }
+    let dest = null
+    if (s.moveOn && String(s.movePath || '').trim()) dest = String(s.movePath).trim()
+    else if (rec.finalPath) dest = rec.finalPath
+    if (dest && path.resolve(dest) === path.resolve(rec.path)) dest = null
+    if (dest || rec.usePart) this._finalize(rec, dest)
     const left = [...this.recs.values()].some(r => !r.doneAt && !r.userPaused && !r.stopped && !r.error)
     if (!left) this.emit('all-done')
   }
 
-  _moveFinished (rec, dest) {
+  /** Убрать .part у готовых файлов и/или перенести торрент в целевую папку */
+  _finalize (rec, dest) {
     rec.moving = true
     rec.op = rec.op.then(async () => {
       try {
         await this._doStop(rec)
         const info = await this._infoOf(rec)
         if (!info?.name) throw new Error('нет данных о файлах')
-        await fsp.mkdir(dest, { recursive: true })
-        const from = path.join(rec.path, info.name)
-        const to = path.join(dest, info.name)
-        if (!isInside(path.resolve(rec.path), path.resolve(from))) throw new Error('недопустимое имя')
-        if (fs.existsSync(to)) throw new Error('такой файл или папка уже есть в целевой папке')
-        try {
-          await fsp.rename(from, to)
-        } catch (err) {
-          if (err.code !== 'EXDEV') throw err
-          await fsp.cp(from, to, { recursive: true })
-          await fsp.rm(from, { recursive: true, force: true })
+        if (rec.usePart) {
+          for (const f of info.files) {
+            const from = path.resolve(rec.path, f + '.part')
+            if (!isInside(path.resolve(rec.path), from)) continue
+            await fsp.rename(from, path.resolve(rec.path, f)).catch(err => { if (err.code !== 'ENOENT') throw err })
+          }
+          rec.usePart = false
         }
-        rec.path = dest
+        if (dest) {
+          await fsp.mkdir(dest, { recursive: true })
+          const from = path.join(rec.path, info.name)
+          const to = path.join(dest, info.name)
+          if (!isInside(path.resolve(rec.path), path.resolve(from))) throw new Error('недопустимое имя')
+          if (fs.existsSync(to)) throw new Error('такой файл или папка уже есть в целевой папке')
+          try {
+            await fsp.rename(from, to)
+          } catch (err) {
+            if (err.code !== 'EXDEV') throw err
+            await fsp.cp(from, to, { recursive: true })
+            await fsp.rm(from, { recursive: true, force: true })
+          }
+          rec.path = dest
+          rec.finalPath = null
+          this.emit('moved', this._pub(rec))
+        }
         this._saveSoon()
-        this.emit('moved', this._pub(rec))
       } catch (err) {
-        this.emit('warning', `Не удалось перенести «${rec.name}»: ${err.message}`)
+        this.emit('warning', `Не удалось завершить «${rec.name}»: ${err.message}`)
       } finally {
         rec.moving = false
         this._schedule()
@@ -912,6 +982,12 @@ export class Engine extends EventEmitter {
         if (s.limitAction === 'remove') this.remove(rec.id)
         else rec.stopped = true
       }
+    }
+    if (this.client && !this.client.destroyed) {
+      const per = Math.max(5, num(s.connPer, 55))
+      const total = num(s.connAll, 0)
+      const active = [...this.recs.values()].filter(r => r.t).length
+      this.client.maxConns = total > 0 && active > 1 ? Math.max(5, Math.min(per, Math.floor(total / active))) : per
     }
     if (s.schedOn !== undefined && scheduleActive(s) !== this._schedActive) this._applyLimits()
     for (const pd of [...this.pending.values()]) {
@@ -1000,6 +1076,8 @@ export class Engine extends EventEmitter {
         size: r.size || 0,
         skip: Array.isArray(r.skip) && r.skip.length ? r.skip : null,
         top: !!r.top,
+        finalPath: r.finalPath || null,
+        usePart: !!r.usePart,
         uploadedBase: r.uploadedBase || 0,
         downloadedBase: r.downloadedBase || 0,
         t: null,
@@ -1030,6 +1108,8 @@ export class Engine extends EventEmitter {
       size: r.size,
       skip: r.skip,
       top: r.top,
+      finalPath: r.finalPath || null,
+      usePart: !!r.usePart,
       uploadedBase: r.uploadedBase + (r.t?.uploaded || 0),
       downloadedBase: r.downloadedBase + (r.t?.downloaded || 0)
     }))

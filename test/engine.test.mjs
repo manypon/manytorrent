@@ -307,3 +307,156 @@ test('подпапка, перенос завершённых, действие 
   await again.init()
   assert.equal(again.list().length, 0)
 })
+
+/** Минимальный SOCKS5-сервер без авторизации, считает проксированные соединения */
+async function startSocks () {
+  const net = await import('node:net')
+  const state = { connections: 0, targets: [] }
+  const server = net.createServer(client => {
+    client.on('error', () => {})
+    client.once('data', () => {
+      client.write(Buffer.from([5, 0]))
+      client.once('data', req => {
+        let host
+        let off
+        if (req[3] === 1) { host = [...req.subarray(4, 8)].join('.'); off = 8 } else if (req[3] === 3) { host = req.subarray(5, 5 + req[4]).toString(); off = 5 + req[4] } else { client.destroy(); return }
+        const port = req.readUInt16BE(off)
+        const up = net.connect(port, host, () => {
+          state.connections++
+          state.targets.push(`${host}:${port}`)
+          client.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+          client.pipe(up)
+          up.pipe(client)
+        })
+        up.on('error', () => client.destroy())
+        client.on('close', () => up.destroy())
+      })
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { server, state, port: server.address().port }
+}
+
+test('прокси SOCKS5: трафик пира идёт через прокси', async t => {
+  const data = crypto.randomBytes(400 * 1024)
+  const seed = await seedBuffer(data, 'proxied.bin')
+  const sp = await startSocks()
+  t.after(() => sp.server.close())
+  const saved = { ...settings }
+  t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
+  Object.assign(settings, { proxy: 'socks5', pxHost: '127.0.0.1', pxPort: sp.port, pxAuth: false, limDlOn: false })
+
+  const engine = new Engine({ stateFile: path.join(tmp, 'state-proxy.json'), getSettings, clientOpts, tickMs: 200, proxyBypassLocal: false })
+  t.after(() => engine.destroy())
+  await engine.init()
+  const res = await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: path.join(tmp, 'proxy-dl') })
+  engine.addPeer(res.id, `127.0.0.1:${seeder.address().port}`)
+  await waitFor(() => engine.list().find(x => x.id === res.id)?.state === 'seeding', { timeout: 60000, label: 'загрузка через прокси' })
+  assert.ok(sp.state.connections >= 1, 'соединение прошло через прокси')
+  assert.ok(sp.state.targets.some(x => x.endsWith(`:${seeder.address().port}`)))
+  assert.equal(sha(fs.readFileSync(path.join(tmp, 'proxy-dl', 'proxied.bin'))), sha(data))
+  await engine.destroy()
+  const { configureNetwork } = await import('../src/main/netpatch.js')
+  configureNetwork({})
+})
+
+test('папка неполных и расширение .part', async t => {
+  const data = crypto.randomBytes(1024 * 1024)
+  const seed = await seedBuffer(data, 'partial.bin')
+  const saved = { ...settings }
+  t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
+  const inc = path.join(tmp, 'incomplete')
+  const fin = path.join(tmp, 'final-dir')
+  Object.assign(settings, { incOn: true, incPath: inc, partExt: true, limDlOn: true, limDl: 256 })
+
+  const engine = new Engine({ stateFile: path.join(tmp, 'state-part.json'), getSettings, clientOpts, tickMs: 200 })
+  t.after(() => engine.destroy())
+  await engine.init()
+  const res = await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: fin })
+  const item = () => engine.list().find(x => x.id === res.id)
+  assert.equal(item().path, inc, 'качается в папку неполных')
+  engine.addPeer(res.id, `127.0.0.1:${seeder.address().port}`)
+  await waitFor(() => fs.existsSync(path.join(inc, 'partial.bin.part')), { timeout: 30000, label: 'появился .part файл' })
+  assert.equal(fs.existsSync(path.join(inc, 'partial.bin')), false, 'пока качается, имени без .part нет')
+  settings.limDlOn = false
+  engine.applySettings(new Set(['limDlOn']))
+  await waitFor(() => item().state === 'seeding' && item().path === fin, { timeout: 60000, label: 'перенос готового' })
+  assert.equal(sha(fs.readFileSync(path.join(fin, 'partial.bin'))), sha(data))
+  assert.equal(fs.existsSync(path.join(fin, 'partial.bin.part')), false)
+  assert.equal(fs.existsSync(path.join(inc, 'partial.bin.part')), false)
+  await engine.destroy()
+})
+
+test('удалённое управление: пароль, защита от CSRF, команды', async t => {
+  const { WebControl } = await import('../src/main/web.js')
+  const engine = new Engine({ stateFile: path.join(tmp, 'state-web.json'), getSettings, clientOpts, tickMs: 200 })
+  t.after(() => engine.destroy())
+  await engine.init()
+  const web = new WebControl({ engine })
+  t.after(() => web.stop())
+  await assert.rejects(web.start({ port: 0, user: 'admin', pass: '', host: '127.0.0.1' }), /пароль/)
+  await web.start({ port: 0, user: 'admin', pass: 's3cret', host: '127.0.0.1' })
+  const base = `http://127.0.0.1:${web.port}`
+  const auth = { authorization: 'Basic ' + Buffer.from('admin:s3cret').toString('base64') }
+  const post = (url, body, headers = {}) => fetch(base + url, { method: 'POST', headers: { ...auth, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+
+  assert.equal((await fetch(base + '/api/torrents')).status, 401, 'без пароля нельзя')
+  assert.equal((await fetch(base + '/api/torrents', { headers: { authorization: 'Basic ' + Buffer.from('admin:bad').toString('base64') } })).status, 401)
+  assert.equal((await fetch(base + '/', { headers: auth })).status, 200)
+  assert.equal((await post('/api/add', { magnet: 'magnet:?xt=urn:btih:' + 'a'.repeat(40) })).status, 403, 'POST без X-Requested-With запрещён')
+
+  const H = { 'x-requested-with': 'manytorrent' }
+  assert.equal((await post('/api/add', { magnet: 'http://evil' }, H)).status, 400)
+  const added = await (await post('/api/add', { magnet: 'magnet:?xt=urn:btih:' + 'b'.repeat(40) + '&dn=remote-test' }, H)).json()
+  assert.equal(added.ok, true)
+  let list = await (await fetch(base + '/api/torrents', { headers: auth })).json()
+  assert.equal(list.torrents.length, 1)
+  const id = list.torrents[0].id
+  assert.equal((await post(`/api/torrent/${id}/pause`, {}, H)).status, 200)
+  list = await (await fetch(base + '/api/torrents', { headers: auth })).json()
+  assert.equal(list.torrents[0].state, 'paused')
+  assert.equal((await post(`/api/torrent/${id}/remove`, {}, H)).status, 200)
+  list = await (await fetch(base + '/api/torrents', { headers: auth })).json()
+  assert.equal(list.torrents.length, 0)
+  assert.equal((await post(`/api/torrent/${'c'.repeat(40)}/pause`, {}, H)).status, 404)
+})
+
+test('прокси HTTP CONNECT с логином и паролем', async t => {
+  const net = await import('node:net')
+  const data = crypto.randomBytes(200 * 1024)
+  const seed = await seedBuffer(data, 'httpproxied.bin')
+  const seen = { auth: null, target: null }
+  const server = net.createServer(client => {
+    client.on('error', () => {})
+    client.once('data', req => {
+      const text = req.toString()
+      const m = text.match(/^CONNECT ([^ ]+):(\d+) HTTP/)
+      seen.target = m && `${m[1]}:${m[2]}`
+      seen.auth = (text.match(/Proxy-Authorization: Basic (\S+)/) || [])[1]
+      const up = net.connect(Number(m[2]), m[1], () => {
+        client.write('HTTP/1.1 200 Connection established\r\n\r\n')
+        client.pipe(up)
+        up.pipe(client)
+      })
+      up.on('error', () => client.destroy())
+      client.on('close', () => up.destroy())
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const saved = { ...settings }
+  t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
+  Object.assign(settings, { proxy: 'http', pxHost: '127.0.0.1', pxPort: server.address().port, pxAuth: true, pxUser: 'user', pxPass: 'pa:ss', limDlOn: false })
+  const engine = new Engine({ stateFile: path.join(tmp, 'state-httpproxy.json'), getSettings, clientOpts, tickMs: 200, proxyBypassLocal: false })
+  t.after(() => engine.destroy())
+  await engine.init()
+  const res = await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: path.join(tmp, 'httpproxy-dl') })
+  engine.addPeer(res.id, `127.0.0.1:${seeder.address().port}`)
+  await waitFor(() => engine.list().find(x => x.id === res.id)?.state === 'seeding', { timeout: 60000, label: 'загрузка через HTTP-прокси' })
+  assert.equal(Buffer.from(seen.auth, 'base64').toString(), 'user:pa:ss')
+  assert.ok(seen.target.endsWith(`:${seeder.address().port}`))
+  assert.equal(sha(fs.readFileSync(path.join(tmp, 'httpproxy-dl', 'httpproxied.bin'))), sha(data))
+  await engine.destroy()
+  const { configureNetwork } = await import('../src/main/netpatch.js')
+  configureNetwork({})
+})

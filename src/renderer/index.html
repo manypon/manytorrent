@@ -293,7 +293,7 @@
 
   <div class="card">
     <h2><svg class="ic"><use href="#i-shield"/></svg>Прокси-сервер</h2>
-    <div class="set"><span class="lab">Тип прокси<small>Для трекеров и веб-источников, трафик пиров не проксируется</small></span>
+    <div class="set"><span class="lab">Тип прокси<small>Для пиров (TCP) и трекеров. DHT, uTP и поиск в локальной сети при этом отключаются, чтобы ничего не утекало мимо прокси</small></span>
       <select class="sel" data-k="proxy"><option value="off" selected>Отключён</option><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></div>
     <div class="set"><span class="lab">Адрес</span><div class="field w"><input data-k="pxHost" placeholder="127.0.0.1"></div></div>
     <div class="set"><span class="lab">Порт</span>
@@ -452,7 +452,7 @@ wss://tracker.openwebtorrent.com</textarea></div></div>
 
   <div class="card">
     <h2><svg class="ic"><use href="#i-globe"/></svg>Удалённое управление</h2>
-    <div class="set"><span class="lab">Веб-интерфейс<small>Управление клиентом из браузера</small></span>
+    <div class="set"><span class="lab">Веб-интерфейс<small>Откройте http://адрес-компьютера:порт в браузере. Используйте только в доверенной сети, соединение не шифруется. Нужен пароль</small></span>
       <button class="toggle" data-k="webOn" data-dep="web-1,web-2,web-3"></button></div>
     <div class="set" id="web-1"><span class="lab">Порт</span>
       <div class="field stepper"><input type="number" data-k="webPort" min="1" max="65535" value="8080"><div class="arrows"><button data-dir="1">▲</button><button data-dir="-1">▼</button></div></div></div>

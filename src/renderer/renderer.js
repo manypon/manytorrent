@@ -947,7 +947,7 @@ function onUpdate (list) {
 // Какие настройки уже работают. Остальные помечаются «Скоро».
 const LIVE_KEYS = new Set([
   'path', 'limDlOn', 'limDl', 'limUlOn', 'limUl', 'maxDl', 'maxSeed', 'copyOn', 'copyPath',
-  'addDialog', 'moveOn', 'movePath', 'subfolder', 'skipIdle', 'idleKbps', 'afterAll', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl', 'n_diskOn', 'n_disk', 'n_upd', 'anon', 'stats', 'keepList', 'logOn', 'logLevel', 'logSize', 'updCheck', 'updChannel', 'updAuto', 'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
+  'addDialog', 'moveOn', 'movePath', 'subfolder', 'skipIdle', 'idleKbps', 'afterAll', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl', 'n_diskOn', 'n_disk', 'n_upd', 'anon', 'stats', 'keepList', 'incOn', 'incPath', 'partExt', 'iface', 'connAll', 'proxy', 'pxHost', 'pxPort', 'pxAuth', 'pxUser', 'pxPass', 'n_net', 'webOn', 'webPort', 'webUser', 'webPass', 'logOn', 'logLevel', 'logSize', 'updCheck', 'updChannel', 'updAuto', 'autoStart', 'delTorrent', 'strategy', 'queueOn', 'keepSeed', 'ratioOn', 'ratio',
   'seedTimeOn', 'seedTime', 'limitAction',
   'port', 'randPort', 'upnp', 'utp', 'connPer', 'slots', 'trkOn', 'trackers',
   'theme', 'scale', 'compact', 'anim', 'details', 'zebra', 'col_size', 'col_speed', 'col_eta', 'units',

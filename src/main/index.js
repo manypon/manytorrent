@@ -1,5 +1,6 @@
 import {
   app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, powerSaveBlocker, screen
+  , net as electronNet
 } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -9,6 +10,7 @@ import { SettingsStore, DEFAULTS } from './settings.js'
 import { readJson, writeJsonAtomic } from './fsutil.js'
 import { setupUpdater } from './updater.js'
 import { Logger } from './logger.js'
+import { WebControl } from './web.js'
 import { execFile } from 'node:child_process'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
@@ -28,6 +30,8 @@ let quitting = false
 let engineClosed = false
 let updater = null
 let logger = null
+let web = null
+let wasOnline = true
 let pendingAction = null
 let lastDiskWarn = 0
 let sleepBlocker = null
@@ -81,6 +85,9 @@ app.whenReady().then(async () => {
   })
   updater.start()
   setInterval(checkDisk, 60000).unref()
+  setInterval(checkOnline, 20000).unref()
+  web = new WebControl({ engine, log: m => logger.info(m) })
+  syncWeb()
   handleArgs(process.argv)
 
   app.on('activate', () => showWindow())
@@ -91,6 +98,7 @@ app.on('before-quit', event => {
   quitting = true
   if (engineClosed || !engine) return
   logger?.info('Выход из программы')
+  web?.stop().catch(() => {})
   event.preventDefault()
   engineClosed = true
   Promise.resolve(engine.destroy()).catch(() => {}).finally(() => {
@@ -236,6 +244,7 @@ function applyMainSettings (changed, { toEngine = true } = {}) {
   if (keys.has('n_taskbar') && s.n_taskbar === false) win?.setProgressBar(-1)
   if (keys.has('titleSpeed') && !s.titleSpeed) win?.setTitle('manytorrent')
   if (keys.has('noSleep')) updateSleepBlocker()
+  if (['webOn', 'webPort', 'webUser', 'webPass'].some(k => keys.has(k))) syncWeb()
   if (toEngine) engine?.applySettings(changed)
 }
 
@@ -298,7 +307,7 @@ function inQuietHours (s) {
 
 function notify (kind, title, body) {
   const s = settings.data
-  const flag = { added: 'n_added', done: 'n_done', error: 'n_err', limit: 'n_limit', disk: 'n_diskOn', upd: 'n_upd' }[kind]
+  const flag = { added: 'n_added', done: 'n_done', error: 'n_err', limit: 'n_limit', disk: 'n_diskOn', upd: 'n_upd', net: 'n_net' }[kind]
   if (!s[flag] || inQuietHours(s)) return
   if (s.n_minOnly && win?.isVisible() && !win.isMinimized()) return
   if (s.n_sys !== false && Notification.isSupported()) {
@@ -346,6 +355,34 @@ async function runAfterAll (action) {
   logger.info(`Выполняю: ${action}`)
   if (action === 'shutdown') await engine.destroy().catch(() => {})
   execFile(cmds[0], cmds[1], err => { if (err) logger.error(`Не удалось выполнить ${action}: ${err.message}`) })
+}
+
+/* ---------- удалённое управление и состояние сети ---------- */
+
+async function syncWeb () {
+  if (!web) return
+  const s = settings.data
+  if (!s.webOn) { await web.stop(); return }
+  if (!String(s.webPass || '')) {
+    await web.stop()
+    send('app:toast', 'Удалённое управление: задайте пароль')
+    return
+  }
+  const port = Number(s.webPort) || 8080
+  try {
+    await web.start({ port, user: String(s.webUser || 'admin'), pass: String(s.webPass) })
+  } catch (err) {
+    logger.error(`Удалённое управление не запущено: ${err.message}`)
+    send('app:toast', err.code === 'EADDRINUSE' ? `Удалённое управление: порт ${port} занят` : `Удалённое управление: ${err.message}`)
+  }
+}
+
+function checkOnline () {
+  const online = electronNet.isOnline()
+  if (online === wasOnline) return
+  wasOnline = online
+  logger.warn(online ? 'Сеть снова доступна' : 'Нет подключения к сети')
+  if (!online && engine.hasActiveDownloads()) notify('net', 'Нет подключения к сети', 'Загрузки продолжатся, когда сеть появится')
 }
 
 /* ---------- свободное место и обновления ---------- */

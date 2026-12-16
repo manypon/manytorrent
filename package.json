@@ -1,7 +1,7 @@
 {
   "name": "manytorrent",
   "productName": "manytorrent",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Лёгкий торрент-клиент на Electron и WebTorrent",
   "main": "src/main/index.js",
   "private": true,
@@ -15,7 +15,12 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
+    "fs-chunk-store": "^5.0.1",
+    "http-proxy-agent": "^9.1.0",
+    "https-proxy-agent": "^9.1.0",
     "parse-torrent": "^11.0.24",
+    "socks": "^2.8.11",
+    "socks-proxy-agent": "^10.1.0",
     "webtorrent": "^3.0.21"
   },
   "devDependencies": {
