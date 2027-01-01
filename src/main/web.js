@@ -25,7 +25,7 @@ export class WebControl {
   async start ({ port, user, pass, host = '0.0.0.0' }) {
     await this.stop()
     if (!pass) throw new Error('задайте пароль для удалённого управления')
-    const server = http.createServer((req, res) => this._handle(req, res, user, pass).catch(err => {
+    const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 5000, maxHeaderSize: 16384 }, (req, res) => this._handle(req, res, user, pass).catch(err => {
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }))
     }))
@@ -48,6 +48,10 @@ export class WebControl {
   }
 
   async _handle (req, res, user, pass) {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('X-Frame-Options', 'DENY')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Cache-Control', 'no-store')
     const header = String(req.headers.authorization || '')
     const m = header.match(/^Basic (.+)$/i)
     const [u = '', ...rest] = m ? Buffer.from(m[1], 'base64').toString('utf8').split(':') : []
@@ -66,7 +70,7 @@ export class WebControl {
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
         'x-content-type-options': 'nosniff'
       })
       res.end(PAGE)
