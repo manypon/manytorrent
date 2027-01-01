@@ -2,7 +2,7 @@
   "name": "manytorrent",
   "productName": "manytorrent",
   "version": "1.2.0",
-  "description": "Лёгкий торрент-клиент на Electron и WebTorrent",
+  "description": "Р›С‘РіРєРёР№ С‚РѕСЂСЂРµРЅС‚-РєР»РёРµРЅС‚ РЅР° Electron Рё libtorrent",
   "main": "src/main/index.js",
   "private": true,
   "license": "MIT",
@@ -10,22 +10,18 @@
     "start": "electron .",
     "test": "node test/engine.test.mjs",
     "test:ui": "node test/ui.test.mjs",
-    "build": "electron-builder --win --publish never",
-    "pack": "electron-builder --dir --publish never -c.publish.provider=github -c.publish.owner=local -c.publish.repo=local"
+    "build": "npm run build:worker && electron-builder --win --publish never",
+    "pack": "npm run build:worker && electron-builder --dir --publish never -c.publish.provider=github -c.publish.owner=local -c.publish.repo=local",
+    "build:worker": "python -m PyInstaller --noconfirm --onedir --distpath dist --workpath dist/build --specpath dist src/main/libtorrent_worker.py"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "fs-chunk-store": "^5.0.1",
-    "http-proxy-agent": "^9.1.0",
-    "https-proxy-agent": "^9.1.0",
-    "parse-torrent": "^11.0.24",
-    "socks": "^2.8.11",
-    "socks-proxy-agent": "^10.1.0",
-    "webtorrent": "^3.0.21"
+    "parse-torrent": "^11.0.24"
   },
   "devDependencies": {
     "electron": "^45.7.0",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "webtorrent": "^3.0.21"
   },
   "type": "module",
   "author": "manytorrent"

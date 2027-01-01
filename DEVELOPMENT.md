@@ -1,12 +1,13 @@
 # manytorrent: для разработчиков
 
-Лёгкий торрент-клиент на Electron и [WebTorrent](https://webtorrent.io). Версия 1.0.0.
+Лёгкий торрент-клиент на Electron и libtorrent.
 
 ## Запуск
 
-Нужен Node.js 22 или новее.
+Нужны Node.js 22 или новее и Python 3.12 x64. Для разработки укажите путь к интерпретатору в MANYTORRENT_PYTHON или используйте python из PATH. Установщик включает отдельный процесс libtorrent.
 
 ```bash
+python -m pip install -r requirements.txt
 npm install
 npm start
 ```
@@ -42,7 +43,8 @@ npm start
 ## Устройство
 
 ```
-src/main/engine.js      движок: очередь, пауза, лимиты, сохранение (поверх WebTorrent)
+src/main/engine.js      движок: очередь, пауза, лимиты, сохранение (поверх libtorrent)
+src/main/libtorrent.js  обмен сообщениями с libtorrent_worker.py
 src/main/index.js       окно, трей, уведомления, IPC
 src/main/settings.js    хранилище настроек
 src/preload/index.cjs   безопасный мост между окном и main-процессом
@@ -61,10 +63,7 @@ npm run test:ui   # сквозной тест в настоящем Electron (н
 
 ## Известные ограничения
 
-- Прокси из настроек не заработает для трафика пиров: Electron проксирует только HTTP-запросы. Опция помечена «Скоро».
-- В Node-версии WebTorrent нет WebRTC, поэтому пиры из браузеров недоступны. Работают TCP, uTP, DHT, PEX и LSD.
-- `npm audit` сообщает об уязвимости в пакете `ip` (SSRF в `isPublic`), который тянет WebTorrent через `bittorrent-tracker`.
-  Исправленной версии нет, а предложенное npm «исправление» откатывает WebTorrent до версии 0.7.3, поэтому его применять не нужно.
+- libtorrent поддерживает TCP, uTP, DHT, PEX, LSD и прокси HTTP CONNECT и SOCKS5. WebTorrent используется для тестовых раздач.
 - Автоматически собирается только установщик для Windows. Сборки для macOS и Linux пока не настроены.
 - Установщик не подписан сертификатом, поэтому Windows SmartScreen может показать предупреждение при первом запуске.
 
@@ -100,6 +99,6 @@ uTP по умолчанию выключен: в Electron нативный мо�
 
 ## Сеть: прокси, интерфейс, удалённое управление
 
-- `src/main/netpatch.js` один раз подменяет `net.connect`: исходящие TCP-пиры идут через HTTP CONNECT или SOCKS5 и/или с адреса выбранного интерфейса. Трекеры проксируются штатно через `proxyOpts` (bittorrent-tracker). Локальные адреса по умолчанию идут напрямую (в тестах `proxyBypassLocal: false`).
+- `src/main/netpatch.js` выбирает адрес сетевого интерфейса для libtorrent.
 - `src/main/web.js`: HTTP-сервер с Basic-авторизацией; POST требуют заголовок `X-Requested-With: manytorrent` (защита от CSRF). Пароль хранится в `settings.json` открытым текстом.
 - Неполные файлы: `rec.path` указывает на папку неполных, `rec.finalPath` куда переедет торрент; `.part` реализован классом `PartChunkStore` поверх `fs-chunk-store`. Завершение (`_finalize`) останавливает торрент, снимает `.part`, переносит и запускает снова.

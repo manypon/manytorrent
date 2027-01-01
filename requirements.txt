@@ -1,0 +1,2 @@
+libtorrent==2.0.15
+pyinstaller==6.22.3

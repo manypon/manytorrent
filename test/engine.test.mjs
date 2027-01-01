@@ -356,36 +356,39 @@ test('прокси SOCKS5: трафик пира идёт через прокс�
   assert.ok(sp.state.targets.some(x => x.endsWith(`:${seeder.address().port}`)))
   assert.equal(sha(fs.readFileSync(path.join(tmp, 'proxy-dl', 'proxied.bin'))), sha(data))
   await engine.destroy()
-  const { configureNetwork } = await import('../src/main/netpatch.js')
-  configureNetwork({})
 })
 
-test('папка неполных и расширение .part', async t => {
-  const data = crypto.randomBytes(1024 * 1024)
-  const seed = await seedBuffer(data, 'partial.bin')
-  const saved = { ...settings }
-  t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
-  const inc = path.join(tmp, 'incomplete')
-  const fin = path.join(tmp, 'final-dir')
-  Object.assign(settings, { incOn: true, incPath: inc, partExt: true, limDlOn: true, limDl: 256 })
+for (const source of ['.torrent', 'magnet']) {
+  test(`папка неполных и расширение .part (${source})`, async t => {
+    const data = crypto.randomBytes(1024 * 1024)
+    const seed = await seedBuffer(data, 'partial.bin')
+    const saved = { ...settings }
+    t.after(() => { for (const k of Object.keys(settings)) if (!(k in saved)) delete settings[k]; Object.assign(settings, saved) })
+    const inc = path.join(tmp, 'incomplete-' + source)
+    const fin = path.join(tmp, 'final-dir-' + source)
+    Object.assign(settings, { incOn: true, incPath: inc, partExt: true, limDlOn: true, limDl: 256 })
 
-  const engine = new Engine({ stateFile: path.join(tmp, 'state-part.json'), getSettings, clientOpts, tickMs: 200 })
-  t.after(() => engine.destroy())
-  await engine.init()
-  const res = await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: fin })
-  const item = () => engine.list().find(x => x.id === res.id)
-  assert.equal(item().path, inc, 'качается в папку неполных')
-  engine.addPeer(res.id, `127.0.0.1:${seeder.address().port}`)
-  await waitFor(() => fs.existsSync(path.join(inc, 'partial.bin.part')), { timeout: 30000, label: 'появился .part файл' })
-  assert.equal(fs.existsSync(path.join(inc, 'partial.bin')), false, 'пока качается, имени без .part нет')
-  settings.limDlOn = false
-  engine.applySettings(new Set(['limDlOn']))
-  await waitFor(() => item().state === 'seeding' && item().path === fin, { timeout: 60000, label: 'перенос готового' })
-  assert.equal(sha(fs.readFileSync(path.join(fin, 'partial.bin'))), sha(data))
-  assert.equal(fs.existsSync(path.join(fin, 'partial.bin.part')), false)
-  assert.equal(fs.existsSync(path.join(inc, 'partial.bin.part')), false)
-  await engine.destroy()
-})
+    const engine = new Engine({ stateFile: path.join(tmp, 'state-part-' + source + '.json'), getSettings, clientOpts, tickMs: 200 })
+    t.after(() => engine.destroy())
+    await engine.init()
+    const res = source === 'magnet'
+      ? await engine.addMagnet(seed.magnetURI, { path: fin })
+      : await engine.addTorrentFile(Buffer.from(seed.torrentFile), { path: fin })
+    const item = () => engine.list().find(x => x.id === res.id)
+    assert.equal(item().path, inc, 'качается в папку неполных')
+    engine.addPeer(res.id, `127.0.0.1:${seeder.address().port}`)
+    await waitFor(() => fs.existsSync(path.join(inc, 'partial.bin.part')), { timeout: 30000, label: 'появился .part файл' })
+    assert.equal(fs.existsSync(path.join(inc, 'partial.bin')), false, 'пока качается, имени без .part нет')
+    settings.limDlOn = false
+    engine.applySettings(new Set(['limDlOn']))
+    await waitFor(() => item().state === 'seeding' && item().path === fin, { timeout: 60000, label: 'перенос готового' })
+    assert.equal(sha(fs.readFileSync(path.join(fin, 'partial.bin'))), sha(data))
+    assert.equal(fs.existsSync(path.join(fin, 'partial.bin.part')), false)
+    assert.equal(fs.existsSync(path.join(inc, 'partial.bin.part')), false)
+    await engine.destroy()
+  })
+
+}
 
 test('удалённое управление: пароль, защита от CSRF, команды', async t => {
   const { WebControl } = await import('../src/main/web.js')
@@ -457,6 +460,4 @@ test('прокси HTTP CONNECT с логином и паролем', async t =>
   assert.ok(seen.target.endsWith(`:${seeder.address().port}`))
   assert.equal(sha(fs.readFileSync(path.join(tmp, 'httpproxy-dl', 'httpproxied.bin'))), sha(data))
   await engine.destroy()
-  const { configureNetwork } = await import('../src/main/netpatch.js')
-  configureNetwork({})
 })

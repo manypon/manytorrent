@@ -32,6 +32,13 @@ jobs:
         $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
         if ($tag -ne $version) { throw "Tag v$tag does not match version $version in package.json" }
 
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install libtorrent
+      run: python -m pip install -r requirements.txt
+
     - name: Install dependencies
       run: npm ci
 

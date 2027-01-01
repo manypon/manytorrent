@@ -275,7 +275,6 @@
     <h2><svg class="ic"><use href="#i-globe"/></svg>Протоколы</h2>
     <div class="set"><span class="lab">TCP<small>Основной транспорт для пиров</small></span><button class="toggle on" data-k="tcp"></button></div>
     <div class="set"><span class="lab">uTP<small>Мягче нагружает роутер. Экспериментально, по умолчанию выключено</small></span><button class="toggle" data-k="utp"></button></div>
-    <div class="set"><span class="lab">WebRTC<small>Пиры из браузеров (WebTorrent)</small></span><button class="toggle on" data-k="webrtc"></button></div>
     <div class="set"><span class="lab">Принимать подключения по IPv6</span><button class="toggle on" data-k="ipv6"></button></div>
   </div>
 
@@ -308,8 +307,7 @@
     <div class="set"><span class="lab">Добавлять трекеры к новым торрентам<small>По одному адресу в строке</small></span><button class="toggle" data-k="trkOn" data-dep="tr-list"></button></div>
     <div class="set" id="tr-list"><span class="lab">Список трекеров</span>
       <div class="field ta"><textarea data-k="trackers" rows="4" spellcheck="false">udp://tracker.opentrackr.org:1337/announce
-udp://open.tracker.cl:1337/announce
-wss://tracker.openwebtorrent.com</textarea></div></div>
+udp://open.tracker.cl:1337/announce</textarea></div></div>
     <div class="set"><span class="lab">Объявляться на всех трекерах каждого уровня</span><button class="toggle" data-k="trkAll"></button></div>
   </div>
 
@@ -498,7 +496,7 @@ wss://tracker.openwebtorrent.com</textarea></div></div>
       <div class="about">
         <svg class="logo"><use href="#i-logo"/></svg>
         <h1>manytorrent</h1>
-        <p>Лёгкий торрент-клиент на Electron и WebTorrent.<br>Поддерживает magnet-ссылки и .torrent файлы.</p>
+        <p>Лёгкий торрент-клиент на Electron и libtorrent.<br>Поддерживает magnet-ссылки и .torrent файлы.</p>
         <span class="chip ver" id="ver2">v1.0.0</span>
       </div>
     </section>

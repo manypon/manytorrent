@@ -10,8 +10,10 @@ files:
   - src/**/*
   - assets/**/*
 
-# Все нативные модули (utp-native и др.) поставляются с готовыми N-API-сборками,
-# поэтому пересборка под Electron не нужна.
+extraResources:
+  - from: dist/libtorrent_worker
+    to: libtorrent
+
 npmRebuild: false
 
 win:

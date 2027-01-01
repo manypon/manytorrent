@@ -3,17 +3,12 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
-import WebTorrent from 'webtorrent'
-import FSChunkStore from 'fs-chunk-store'
-import { SocksProxyAgent } from 'socks-proxy-agent'
-import { HttpProxyAgent } from 'http-proxy-agent'
-import { HttpsProxyAgent } from 'https-proxy-agent'
-import { configureNetwork, interfaceAddress } from './netpatch.js'
+import { Libtorrent } from './libtorrent.js'
+import { interfaceAddress } from './netpatch.js'
 import parseTorrent from 'parse-torrent'
 import { readJson, writeJsonAtomic, isInside } from './fsutil.js'
 
-/** Настройки, при изменении которых нужно пересоздать клиент WebTorrent */
+/** Настройки, при изменении которых нужно пересоздать клиент libtorrent */
 const NET_KEYS = new Set([
   'port', 'randPort', 'upnp', 'utp', 'dht', 'lsd', 'pex', 'enc', 'connPer', 'blOn', 'blPath', 'blUrl', 'anon',
   'proxy', 'pxHost', 'pxPort', 'pxAuth', 'pxUser', 'pxPass', 'iface'
@@ -43,14 +38,6 @@ export function scheduleActive (s, now = new Date()) {
   return true
 }
 /** Файловое хранилище, которое дописывает .part к именам файлов, пока торрент не скачан */
-class PartChunkStore extends FSChunkStore {
-  constructor (chunkLength, opts = {}) {
-    super(chunkLength, {
-      ...opts,
-      files: (opts.files || []).map(f => ({ path: f.path + '.part', length: f.length, offset: f.offset }))
-    })
-  }
-}
 const safeName = name => String(name || 'torrent').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120)
 
 /**
@@ -110,7 +97,7 @@ export class Engine extends EventEmitter {
     if (client && !client.destroyed) await new Promise(resolve => client.destroy(() => resolve()))
   }
 
-  /* ---------- клиент WebTorrent ---------- */
+  /* ---------- клиент libtorrent ---------- */
 
   _clientOpts () {
     const s = this.getSettings()
@@ -136,19 +123,11 @@ export class Engine extends EventEmitter {
       opts.utp = false
       opts.natUpnp = false
       opts.natPmp = false
-      const auth = px.user ? `${encodeURIComponent(px.user)}:${encodeURIComponent(px.pass)}@` : ''
-      if (px.type === 'socks5') {
-        opts.tracker = { proxyOpts: { socksProxy: new SocksProxyAgent(`socks5h://${auth}${px.host}:${px.port}`) } }
-      } else {
-        const url = `http://${auth}${px.host}:${px.port}`
-        opts.tracker = { proxyOpts: { httpAgent: new HttpProxyAgent(url), httpsAgent: new HttpsProxyAgent(url) } }
-      }
+      opts.proxy = px
     }
-    if (s.anon) {
-      // анонимный режим: случайный идентификатор без названия клиента, без поиска в локальной сети
-      opts.peerId = new Uint8Array(randomBytes(20))
-      opts.lsd = false
-    }
+    opts.trkAll = !!s.trkAll
+    opts.anon = !!s.anon
+    if (s.anon) opts.lsd = false
     if (s.blOn) {
       const src = String(s.blPath || '').trim() || String(s.blUrl || '').trim()
       if (src) opts.blocklist = src
@@ -194,9 +173,10 @@ export class Engine extends EventEmitter {
     const wanted = sNet.iface === 'eth' || sNet.iface === 'wifi' ? sNet.iface : null
     const localAddress = wanted ? interfaceAddress(wanted) : null
     if (wanted && !localAddress) this.emit('warning', 'Выбранный сетевой интерфейс не найден, используется любой')
-    configureNetwork({ proxy: this._proxyCfg(sNet), bypassLocal: this.proxyBypassLocal, localAddress })
-    const client = new WebTorrent(this._clientOpts())
+    const client = new Libtorrent()
+    await client.start({ ...this._clientOpts(), address: localAddress })
     this.client = client
+    client.on('warning', message => this.emit('warning', message))
     client.on('error', err => this._onClientError(err, client))
   }
 
@@ -330,9 +310,9 @@ export class Engine extends EventEmitter {
   _fetchMeta (pd) {
     pd.lastTry = Date.now()
     const s = this.getSettings()
-    const opts = { path: path.join(os.tmpdir(), 'manytorrent-preview'), deselect: true }
+    const opts = { path: path.join(os.tmpdir(), 'manytorrent-preview'), preview: true }
     if (s.trkOn) {
-      const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?|wss?):\/\//i.test(u))
+      const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?):\/\//i.test(u))
       if (list.length) opts.announce = list
     }
     let t
@@ -617,7 +597,7 @@ export class Engine extends EventEmitter {
       if (String(w.type).includes('Incoming')) flags += 'I'
       return {
         ip: w.remoteAddress ? `${w.remoteAddress}:${w.remotePort}` : '',
-        client: clientName(w),
+        client: w.client || clientName(w),
         flags,
         progress: total ? have / total * 100 : 0,
         down: num0(w.downloadSpeed()),
@@ -698,8 +678,7 @@ export class Engine extends EventEmitter {
         try { t.addPeer(address) } catch {}
       }
     }
-    if (t.infoHash) go()
-    else t.once('infoHash', go)
+    go()
   }
 
   _afterChange () {
@@ -749,10 +728,11 @@ export class Engine extends EventEmitter {
       strategy: s.strategy === 'sequential' ? 'sequential' : 'rarest',
       uploads: Math.max(1, num(s.slots, 10))
     }
-    if (rec.skip?.length) opts.deselect = true
-    if (rec.usePart && !rec.doneAt) opts.store = PartChunkStore
+    opts.skip = rec.skip || []
+    opts.part = rec.usePart && !rec.doneAt
+    opts.preview = opts.part && !rec.torrentFile
     if (s.trkOn) {
-      const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?|wss?):\/\//i.test(u))
+      const list = String(s.trackers || '').split(/\s+/).filter(u => /^(udp|https?):\/\//i.test(u))
       if (list.length) opts.announce = list
     }
     let t
@@ -772,18 +752,14 @@ export class Engine extends EventEmitter {
         rec.torrentFile = Buffer.from(t.torrentFile)
         rec._info = null
         this._copyTorrentFile(rec)
+        if (opts.preview) {
+          // После получения метаданных задаём имена .part до записи первых частей.
+          this._stop(rec)
+          this._start(rec)
+        }
       }
       this._saveSoon()
     })
-    if (rec.skip?.length) {
-      const pick = () => {
-        if (rec.t !== t) return
-        const skip = new Set(rec.skip)
-        t.files.forEach((f, i) => { if (!skip.has(i)) f.select() })
-      }
-      if (t.files?.length) pick()
-      else t.once('metadata', pick)
-    }
     this._flushPeers(rec)
     t.on('done', () => {
       if (rec.t !== t) return
@@ -960,15 +936,6 @@ export class Engine extends EventEmitter {
         }
       } else if (rec.idleFlag || rec.idleSince) { rec.idleFlag = false; rec.idleSince = null; changed = true }
       if (t.ready && !rec.doneAt) rec.progress = Math.max(0, Math.min(1, this._prog(rec, t)))
-      if (rec.skip && t.ready && !rec.doneAt && t.files?.length && this._selDone(rec, t)) {
-        // у торрента с частичным выбором событие 'done' не наступает — завершаем сами
-        rec.doneAt = Date.now()
-        rec.progress = 1
-        changed = true
-        this.emit('done', this._pub(rec))
-        this._afterDone(rec)
-        continue
-      }
       if (!rec.doneAt || !(t.done || (rec.skip && t.ready))) continue
       rec.seedMs += elapsed
       if (s.keepSeed === false) { rec.stopped = true; changed = true; continue }
