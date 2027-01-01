@@ -21,6 +21,16 @@ const NET_KEYS = new Set([
 const LIMIT_KEYS = new Set(['limDlOn', 'limDl', 'limUlOn', 'limUl', 'schedOn', 'schFrom', 'schTo', 'schDays', 'schDl', 'schUl'])
 const SECURE = { off: 0, prefer: 1, require: 2 }
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d }
+/** Бюджет исходящих соединений, а не жёсткий лимит входящих пиров.
+ * Профиль рассчитан на обычный домашний Ethernet; это стартовые значения для замеров. */
+export function peerBudget (s, active = 1) {
+  const count = Math.max(1, Math.floor(num(active, 1)))
+  const fast = s.netProfile === 'domru'
+  const per = fast ? 150 : Math.max(5, Math.min(500, Math.floor(num(s.connPer, 55))))
+  const total = fast ? 300 : Math.max(0, Math.min(5000, Math.floor(num(s.connAll, 0))))
+  return total > 0 ? Math.max(1, Math.min(per, Math.floor(total / count))) : per
+}
+
 /** Входит ли момент now в окно планировщика скорости */
 export function scheduleActive (s, now = new Date()) {
   if (!s.schedOn) return false
@@ -123,7 +133,7 @@ export class Engine extends EventEmitter {
       natUpnp: s.upnp !== false,
       natPmp: s.upnp !== false,
       utp: s.utp === true,
-      maxConns: Math.max(5, num(s.connPer, 55)),
+      maxConns: peerBudget(s, this._activeTorrentCount()),
       secure: SECURE[s.enc] ?? 1,
       downloadLimit: lim.dl,
       uploadLimit: lim.ul
@@ -154,6 +164,16 @@ export class Engine extends EventEmitter {
       if (src) opts.blocklist = src
     }
     return { ...opts, ...this.extraClientOpts }
+  }
+
+  _activeTorrentCount () {
+    return [...this.recs.values(), ...this.pending.values()].filter(r => r.t).length
+  }
+
+  _applyPeerBudget (extra = 0) {
+    if (this.client && !this.client.destroyed) {
+      this.client.maxConns = peerBudget(this.getSettings(), this._activeTorrentCount() + extra)
+    }
   }
 
   _proxyCfg (s) {
@@ -245,6 +265,7 @@ export class Engine extends EventEmitter {
     if (keys.has('port') || keys.has('randPort')) this._portOverride = null
     if ([...keys].some(k => NET_KEYS.has(k))) return this._rebuild()
     if ([...keys].some(k => LIMIT_KEYS.has(k))) this._applyLimits()
+    this._applyPeerBudget()
     this._schedule()
   }
 
@@ -337,6 +358,7 @@ export class Engine extends EventEmitter {
     }
     let t
     try {
+      this._applyPeerBudget(1)
       t = this.client.add(pd.magnet, opts)
     } catch {
       return
@@ -757,6 +779,7 @@ export class Engine extends EventEmitter {
     }
     let t
     try {
+      this._applyPeerBudget(1)
       t = this.client.add(rec.torrentFile || rec.magnet || rec.id, opts)
     } catch (err) {
       this._fail(rec, err)
@@ -983,12 +1006,7 @@ export class Engine extends EventEmitter {
         else rec.stopped = true
       }
     }
-    if (this.client && !this.client.destroyed) {
-      const per = Math.max(5, num(s.connPer, 55))
-      const total = num(s.connAll, 0)
-      const active = [...this.recs.values()].filter(r => r.t).length
-      this.client.maxConns = total > 0 && active > 1 ? Math.max(5, Math.min(per, Math.floor(total / active))) : per
-    }
+    this._applyPeerBudget()
     if (s.schedOn !== undefined && scheduleActive(s) !== this._schedActive) this._applyLimits()
     for (const pd of [...this.pending.values()]) {
       if (now - pd.ts > 10 * 60000) { this._dropPending(pd.id); continue }

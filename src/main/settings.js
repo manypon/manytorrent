@@ -15,7 +15,7 @@ export const DEFAULTS = {
   keepSeed: true, ratioOn: false, ratio: 2, seedTimeOn: false, seedTime: 120, limitAction: 'stop',
   // сеть
   port: 6881, randPort: false, upnp: true, utp: false,
-  connPer: 55, slots: 4,
+  netProfile: 'manual', connPer: 55, connAll: 500, slots: 4,
   trkOn: false,
   // конфиденциальность
   dht: true, pex: true, lsd: true, enc: 'prefer',

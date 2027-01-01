@@ -137,6 +137,8 @@ function createWindow () {
       spellcheck: false
     }
   })
+  win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  win.webContents.session.setPermissionCheckHandler(() => false)
   win.removeMenu()
   if (saved.maximized) win.maximize()
 

@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import WebTorrent from 'webtorrent'
-import { Engine } from '../src/main/engine.js'
+import { Engine, peerBudget } from '../src/main/engine.js'
 import { DEFAULTS } from '../src/main/settings.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-test-'))
@@ -68,6 +68,16 @@ before(async () => {
 after(async () => {
   await new Promise(resolve => seeder.destroy(() => resolve()))
   fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+test('профиль сети: бюджет соединений и ручные настройки', () => {
+  assert.equal(peerBudget({ netProfile: 'domru' }, 1), 150)
+  assert.equal(peerBudget({ netProfile: 'domru' }, 3), 100)
+  assert.equal(peerBudget({ netProfile: 'domru' }, 6), 50)
+  assert.equal(peerBudget({ connPer: 55, connAll: 40 }, 1), 40)
+  assert.equal(peerBudget({ connPer: 55, connAll: 40 }, 8), 5)
+  assert.equal(peerBudget({ connPer: 10000 }, 1), 500)
+  assert.equal(peerBudget({ connPer: 'bad' }, 1), 55)
 })
 
 test('скачивание, пауза, возобновление и проверка данных', async t => {
